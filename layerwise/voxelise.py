@@ -38,12 +38,16 @@ def read_3mf(path):
         pr["_from"] = {k: ps.get(k) for k in ("sparse_infill_pattern", "filament_type", "printer_model")}
     return out, pr
 
-def load(path, obj=0, recentre=False):
-    """Returns (mesh, info). For a 3MF with several objects, obj picks one by index or name."""
+def load(path, obj=None, recentre=False):
+    """Returns (mesh, info). A 3MF with several objects needs obj, an index or a name: there is no default."""
     info = {}
     if str(path).lower().endswith(".3mf"):
-        objs, pr = read_3mf(path); info["objects"] = [n for n, _ in objs]; info["print"] = pr
-        mesh = objs[obj][1] if isinstance(obj, int) else dict(objs)[obj]
+        objs, pr = read_3mf(path); info["objects"] = [n for n, _ in objs]; info["print"] = pr; names = [n for n, _ in objs]
+        if isinstance(obj, str) and obj.isdigit() and obj not in names: obj = int(obj)
+        if obj is None and len(objs) > 1 or isinstance(obj, str) and obj not in names or isinstance(obj, int) and not 0 <= obj < len(objs):
+            rows = "\n".join(f"  {i}: {n!r}, {' x '.join(f'{v:.1f}' for v in m.bounds[1] - m.bounds[0])} mm, {m.volume / 1000:.2f} cm3" for i, (n, m) in enumerate(objs))
+            raise ValueError(f"{path} holds {len(objs)} objects" + (f" and none is called or numbered {obj!r}" if obj is not None else "") + '. Say which with "object" in the case (or --object), by index or name:\n' + rows)
+        i = names.index(obj) if isinstance(obj, str) else obj or 0; mesh = objs[i][1]; info["object"] = dict(index=i, name=names[i])
     else: mesh = trimesh.load(path, force="mesh")
     if recentre: info["moved_by"] = (-mesh.bounds[0]).round(4).tolist(); mesh.apply_translation(-mesh.bounds[0])
     info["bounds"] = mesh.bounds.round(3).tolist(); return mesh, info
@@ -58,7 +62,9 @@ def voxelise(mesh, h, lo=None, n=None):
         if len(seg) == 0: continue
         x0, y0, x1, y1 = seg[:, 0, 0], seg[:, 0, 1], seg[:, 1, 0], seg[:, 1, 1]
         for j in range(n[1]):
-            y = lo[1] + h * (j + 0.5) + 1e-7; c = (y0 - y) * (y1 - y) < 0
+            for nudge in (2.37e-7, 1.9e-6, 1.3e-5):                                         # not the z nudge: on a box face cut corner to corner, equal nudges put every ray on the diagonal
+                y = lo[1] + h * (j + 0.5) + nudge; c = (y0 <= y) != (y1 <= y)                 # half-open, so a ray through a shared vertex counts it once
+                if c.sum() % 2 == 0: break                                                  # an odd count means the ray grazed a vertex: move it and try again
             if not c.any(): continue
             xs = np.sort(x0[c] + (y - y0[c]) / (y1[c] - y0[c]) * (x1[c] - x0[c]))
             solid[:, j, k] = (np.searchsorted(xs, xc) % 2) == 1

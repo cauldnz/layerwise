@@ -314,6 +314,103 @@ def test_case_with_board_springs_displacement_and_modal(tmp_path):
     r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; d = r["displacement"][0]; f = -d["force_N"][2]; x = r["strength"]["median"]["first_failure_N"] / r["applied_load_N"]
     assert 0 < f < 200 and r["reactions_N"]["bumpers"][2] == pytest.approx(f, rel=1e-3) and r["applied_load_N"] == pytest.approx(f, abs=0.01) and r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05)
     assert d["first_failure_mm"] == [None, None, pytest.approx(-0.2 * x, rel=1e-3)] and r["contact"]["force_N"] == pytest.approx(f, rel=1e-2)
-    assert r["parts"]["board"] == dict(mass_g=pytest.approx(0.65e-3 * 1200, abs=0.01), material="isotropic") and all(h["part"] == "foot" for h in r["hot_spots"])
+    assert r["parts"]["board"] == dict(mass_g=pytest.approx(0.65e-3 * 1200, abs=0.01), material="isotropic") and {h["part"] for h in r["hot_spots"]} <= {"foot", "board"}
     m = r["modal"]; hz = m["frequencies_Hz"]; assert len(hz) == 3 and hz == sorted(hz) and m["mass_kg"] == pytest.approx(7 + r["mass_g"] / 1000, abs=1e-3) and r["_modes"]["shapes"].shape[::2] == (3, 3)
     with pytest.raises(ValueError, match="fixed, push_only or spring"): C.run(dict(cs, supports=[dict(type="sprung", where=top)]), str(tmp_path), log=lambda *x: None)
+
+# ---- guard rails: a wrong question or a broken solve stops with a message, never a number
+
+def _box_case(tmp_path, size=(20, 10, 10), **over):
+    import trimesh
+    b = trimesh.creation.box(size); b.apply_translation(-b.bounds[0]); b.export(tmp_path / "box.stl")
+    case = dict(mesh="box.stl", h=2.0, build_axis="z", supports=[dict(type="fixed", where=dict(plane=dict(axis="x", at="min")))],
+                loads=[dict(force=[0, 0, -10], where=dict(plane=dict(axis="x", at="max")))]); case.update(over); return case
+
+@pytest.mark.parametrize("key, hint", [("out", "--out"), ("bucking", "buckling"), ("build-axis", "build_axis")])
+def test_unknown_case_key_stops_the_run(tmp_path, key, hint):
+    from layerwise import case as C
+    with pytest.raises(ValueError, match=hint): C.run(_box_case(tmp_path, **{key: True}), str(tmp_path), log=lambda *a: None)
+    c = _box_case(tmp_path); c["supports"][0]["where"]["plane"]["axs"] = "x"
+    with pytest.raises(ValueError, match="did you mean 'axis'"): C.run(c, str(tmp_path), log=lambda *a: None)
+
+def test_results_carry_sag_and_the_headline_numbers(tmp_path):
+    from layerwise import case as C
+    r = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]
+    assert r["sag_mm"] > 0 and r["first_failure_N"] == r["strength"]["median"]["first_failure_N"] and r["governs"] == r["strength"]["median"]["governs"]
+
+def test_load_on_a_loose_piece_is_an_error(tmp_path):
+    import trimesh
+    from layerwise import case as C
+    a = trimesh.creation.box([10, 10, 10]); b = trimesh.creation.box([10, 10, 10]); b.apply_translation([20, 0, 0]); m = trimesh.util.concatenate([a, b]); m.apply_translation(-m.bounds[0]); m.export(tmp_path / "two.stl")
+    c = _box_case(tmp_path, mesh="two.stl")
+    with pytest.raises(ValueError, match="no support holds"): C.run(c, str(tmp_path), log=lambda *a: None)
+
+def test_box_with_square_ends_fills_every_cell():
+    """Rays through the corner-to-corner edge of a square face used to drop a diagonal line of cells (220 of 250 here)."""
+    import trimesh
+    from layerwise.voxelise import voxelise
+    for size in ([20, 10, 10], [30, 20, 20], [40, 12, 12]):
+        b = trimesh.creation.box(size); b.apply_translation(-b.bounds[0]); assert voxelise(b, 2.0)[0].sum() == np.prod(size) // 8
+
+def test_nothing_holding_the_part_along_the_load_is_an_error(tmp_path):
+    from layerwise import case as C
+    c = _box_case(tmp_path); c["supports"][0]["dofs"] = "x"
+    with pytest.raises(ValueError, match="nothing holds the part along z"): C.run(c, str(tmp_path), log=lambda *a: None)
+
+def test_push_only_as_the_only_hold_gives_an_answer(tmp_path):
+    """A block resting on a floor, held sideways only: the floor is all that carries the load (this gave NaN and 1e14 N)."""
+    from layerwise import case as C
+    c = _box_case(tmp_path, supports=[dict(name="floor", type="push_only", where=dict(plane=dict(axis="z", at="min"))),
+                                     dict(name="side", type="fixed", dofs="xy", where=dict(plane=dict(axis="x", at="min")))],
+                  loads=[dict(force=[0, 0, -10], where=dict(plane=dict(axis="z", at="max")))])
+    r = C.run(c, str(tmp_path), log=lambda *a: None)[0]
+    assert math.isfinite(r["sag_mm"]) and r["first_failure_N"] < 1e6 and r["reactions_N"]["floor"][2] == pytest.approx(10.0, abs=0.05)
+    c["loads"][0]["force"] = [0, 0, 10]                                       # pulled off the floor: nothing holds it
+    with pytest.raises((RuntimeError, ValueError), match="did not settle|nothing holds"): C.run(c, str(tmp_path), log=lambda *a: None)
+
+def test_a_second_push_only_plane_is_an_error(tmp_path):
+    from layerwise import case as C
+    c = _box_case(tmp_path); c["supports"] += [dict(type="push_only", where=dict(plane=dict(axis="z", at="min"))), dict(type="push_only", where=dict(plane=dict(axis="y", at="min")))]
+    with pytest.raises(ValueError, match="two push_only"): C.run(c, str(tmp_path), log=lambda *a: None)
+
+def test_an_old_core_says_to_rebuild(tmp_path):
+    old = tmp_path / "old-core"; old.write_text("#!/bin/sh\necho LWS2\n"); old.chmod(0o755)
+    with pytest.raises(RuntimeError, match="cargo build --release"): fea.core_check(str(old))
+
+def test_3mf_with_several_objects_needs_one_named(tmp_path):
+    import zipfile, trimesh
+    from layerwise.voxelise import load
+    def obj(i, size):
+        m = trimesh.creation.box(size); v = "".join(f'<vertex x="{p[0]}" y="{p[1]}" z="{p[2]}"/>' for p in m.vertices); t = "".join(f'<triangle v1="{f[0]}" v2="{f[1]}" v3="{f[2]}"/>' for f in m.faces)
+        return f'<object id="{i}" type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>'
+    model = f'<model><resources>{obj(1, [10, 10, 10])}{obj(2, [30, 10, 10])}</resources><build><item objectid="1"/><item objectid="2"/></build></model>'
+    cfg = '<config><object id="1">\n<metadata key="name" value="small"/></object><object id="2">\n<metadata key="name" value="large"/></object></config>'
+    p = tmp_path / "two.3mf"
+    with zipfile.ZipFile(p, "w") as z: z.writestr("3D/3dmodel.model", model); z.writestr("Metadata/model_settings.config", cfg)
+    with pytest.raises(ValueError, match="holds 2 objects(.|\n)*'large'"): load(str(p))
+    m, info = load(str(p), "large"); assert m.extents.max() == pytest.approx(30) and info["object"] == dict(index=1, name="large")
+    assert load(str(p), 0)[0].extents.max() == pytest.approx(10) and load(str(p), "1")[1]["object"]["name"] == "large"
+
+def test_inspect_writes_its_picture_where_it_is_run(tmp_path, monkeypatch):
+    import trimesh
+    from layerwise import cli
+    src = tmp_path / "elsewhere"; src.mkdir(); trimesh.creation.box([10, 10, 10]).export(src / "box.stl"); here = tmp_path / "here"; here.mkdir(); monkeypatch.chdir(here)
+    cli.main(["inspect", str(src / "box.stl")]); assert (here / "box_views.png").exists() and not (src / "box_views.png").exists()
+    cli.main(["inspect", str(src / "box.stl"), "--out", str(tmp_path / "pics")]); assert (tmp_path / "pics" / "box_views.png").exists()
+
+@needs_core
+def test_gcode_layers_counted_for_any_slicer(tmp_path):
+    """PrusaSlicer writes ;LAYER_CHANGE and ;Z:, not Bambu's ; Z_HEIGHT: the count comes from the heights of printed moves."""
+    from layerwise import gcode
+    lines = ["M83", ";TYPE:Perimeter"]
+    for k in range(5): lines += [";LAYER_CHANGE", f";Z:{0.2 * (k + 1):.1f}", f"G1 Z{0.2 * (k + 1):.1f} F600", "G1 X0 Y0", "G1 X10 Y0 E0.4", "G1 X10 Y10 E0.4"]
+    p = tmp_path / "prusa.gcode"; p.write_text("\n".join(lines)); assert gcode.read(str(p), 1.0)["info"]["layers"] == 5
+
+@needs_core
+def test_core_displacement_on_a_grid_too_small_to_coarsen(monkeypatch):
+    """With one multigrid level the dense solve ignored the held dofs, so every displacement carried a huge rigid shift
+    (stresses and reactions were right, which is why it went unseen)."""
+    s = np.ones((10, 5, 5), bool); M = fea.Model(s, (0, 0, 0), 2.0, 2, sym_y=False, log=lambda *a: None)
+    z = M.X[:, 2]; bot = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]; F = np.zeros(3 * M.nn); F[3 * top + 2] = -10 / len(top)
+    fx = np.concatenate([3 * bot + d for d in range(3)]); u = M.solve(fx, F).copy(); monkeypatch.setenv("LAYERWISE_CORE", "off"); v = M.solve(fx, F)
+    assert abs(u[fx]).max() == 0 and abs(u - v).max() < 1e-6 * abs(v).max()

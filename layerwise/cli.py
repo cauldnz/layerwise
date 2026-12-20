@@ -1,4 +1,4 @@
-"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
@@ -7,12 +7,12 @@ def main(argv=None):
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     c = sub.add_parser("compare"); c.add_argument("a"); c.add_argument("b")
     e = sub.add_parser("expand"); e.add_argument("case")
-    i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default="0"); i.add_argument("--recentre", action="store_true")
+    i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
     m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
     a = ap.parse_args(argv)
     if a.cmd == "inspect":
         from .inspect import inspect
-        png = os.path.splitext(a.mesh)[0] + "_views.png"; info = inspect(a.mesh, int(a.object) if a.object.isdigit() else a.object, a.recentre, png)
+        os.makedirs(a.out, exist_ok=True); png = os.path.join(a.out, os.path.splitext(os.path.basename(a.mesh))[0] + "_views.png"); info = inspect(a.mesh, a.object, a.recentre, png)
         print(json.dumps(info, indent=1)); print("views:", png); return 0
     if a.cmd == "materials":
         from . import materials
@@ -30,18 +30,19 @@ def main(argv=None):
         print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
     from . import case as C, plot, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
-    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print)
+    cache = os.environ.get("LAYERWISE_CACHE") or os.path.join(out, "cache")   # sliced G-code is kept with the results it belongs to
+    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print, cache=cache)
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
         plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale)
         if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
     if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
-        for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None)): r["grid_spread"] = X.spread(r, r2)
+        for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None, cache=cache)): r["grid_spread"] = X.spread(r, r2)
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in [] if a.no_summary else res:
         s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
-                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
+                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0
 

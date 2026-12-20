@@ -11,7 +11,7 @@ DEFAULT = {k: d for k, _, _, d in METRICS}
 
 def metrics(r):
     m = dict(mass_g=r["mass_g"], first_failure_N=r["strength"]["median"]["first_failure_N"], smooth_score_N=r["smooth_score_N"],
-             sag_mm=r["deflection_mm_at_applied_load"], strength_to_weight_N_per_g=r["strength_to_weight_N_per_g"], buckling_N=r.get("buckling_N"))
+             sag_mm=r.get("sag_mm", r.get("deflection_mm_at_applied_load")), strength_to_weight_N_per_g=r["strength_to_weight_N_per_g"], buckling_N=r.get("buckling_N"))
     return {k: v for k, v in m.items() if isinstance(v, (int, float))}
 
 def spread(fine, coarse):

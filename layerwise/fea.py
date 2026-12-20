@@ -37,6 +37,18 @@ def resolve_material(mat=None):
     return mat
 
 
+FORMAT = "LWS3"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
+_core_checked = {}
+
+def core_check(exe):
+    """Stop with the fix if the built core is older than this checkout (a core from before the check prints no tag)."""
+    if exe not in _core_checked:
+        run = subprocess.run([exe, "--version"], capture_output=True, text=True); _core_checked[exe] = run.stdout.strip()
+    if _core_checked[exe] != FORMAT:
+        raise RuntimeError(f"The Rust core is older than this checkout (it reads {_core_checked[exe] or 'an earlier format'}, this package writes {FORMAT}). "
+                           "Rebuild it: (cd core && cargo build --release). Do this after every git pull.")
+    return exe
+
 def core_path():
     """The Rust solver binary, if built: $LAYERWISE_CORE, or core/target/release next to the package."""
     p = os.environ.get("LAYERWISE_CORE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "target", "release", "layerwise-core")
@@ -195,7 +207,8 @@ class Model:
     def _solve_core(self, exe, fixed, F, contact, tol, buckle=0, modal=None):
         """Hand the solve to the Rust core: a class per cell (0 is empty), one element matrix per class. Parts
         are laid side by side along x in one grid, so each keeps its own nodes; contact pairs tie them together."""
-        extras = (None, self.ubar, self.spring, modal[0] if modal else None); nm = int(modal[1]) if modal else 0
+        core_check(exe); extras = (None, self.ubar, self.spring, modal[0] if modal else None); nm = int(modal[1]) if modal else 0
+        start_held = 16 if contact is not None and len(contact[2]) else 0      # nothing else holds the part along the push-only axis: start in contact everywhere
         n0 = self.n; nb = self.nbody; t0 = time.time()
         k2 = int(min(5, max(2, math.ceil(math.log2(max(n0) / 4))))); cc = 2 ** k2; levels = k2 + 1 if nb > 1 else 0      # parts sit a whole coarsest cell apart,
         stride = (-(-int(n0[0]) // cc) + 1) * cc if nb > 1 else 0                                                        # so no multigrid level blends two parts
@@ -211,7 +224,7 @@ class Model:
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(b"LWS3" + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None), len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
+                f.write(FORMAT.encode() + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None) | start_held, len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
                 f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
                 for a in extras:
                     if a is not None: v = np.zeros(nfull); v[dmap] = a; f.write(v.tobytes())

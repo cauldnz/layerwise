@@ -14,8 +14,11 @@ them), and which way up should it be printed.
 ```
 pip install -e .            # from this repo; needs Python 3.10+
 (cd core && cargo build --release)   # optional: Rust solver core, 4 to 7 times faster, same answers
-python -m pytest -q         # quick checks, a few seconds
+python -m pytest -q         # quick checks, about half a minute
 ```
+
+Rebuild the core after every `git pull`: `(cd core && cargo build --release)`. A core older than the checkout stops
+the run and says so.
 
 ## Workflow
 
@@ -23,13 +26,15 @@ python -m pytest -q         # quick checks, a few seconds
    and which way. The slicer settings: walls, top and bottom layers, infill, layer height. If the print orientation
    is not decided, run all three.
 2. **Inspect the mesh:** `layerwise inspect part.stl` (or `.3mf`). It prints the bounds, the round holes on each outer
-   face with centre and diameter, a suggested grid size, and saves three labelled views. For a 3MF it also lists the
-   objects and the slicer settings in the file. Use these coordinates for the selectors; do not guess them.
+   face with centre and diameter, a suggested grid size, and saves three labelled views in the folder you run it from
+   (`--out DIR` to put them elsewhere). For a 3MF it also lists the objects and the slicer settings in the file. A 3MF
+   with several objects stops with the list: pick one with `--object`, by index or name. Use these coordinates for the selectors; do not guess them.
 3. **Write a case file** next to the mesh (schema below). If the part fits a named load case, use it and check it
    with `layerwise expand`.
 4. **Run it:** `layerwise run case.json`. It prints the element count and a time estimate first, then progress. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
-   orientation.
+   orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
+   into the same folder overwrites the first. A key the case schema does not know stops the run.
 5. **Look at the map** before quoting a number. White dots are supports, magenta is the load. Check the red is where
    the part is thin or the layers are being pulled apart.
 6. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the
@@ -88,20 +93,24 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 
 - `mesh`: STL or OBJ in millimetres, or a Bambu/Orca `.3mf`. A 3MF is read as it sits on its plate, so its
   coordinates start wherever the designer put it. `"recentre": true` moves the part's lowest corner to the origin
-  (then inspect with `--recentre` too). `"object": 1` or a name picks one of several objects.
+  (then inspect with `--recentre` too). `"object": 1` or a name picks one of several objects; with several and none
+  named, the run stops and lists them.
 - `build_axis`: the mesh axis that points up off the print bed: `"x"`, `"y"`, `"z"`, or `"all"` to compare the three.
   For a 3MF, `"z"` is how the designer sliced it.
 - `print`: the slicer settings, or `"from_3mf"` to read them from the file (it logs what it read; profiles on a
   listing can differ, so check). Infill is modelled by density only, not pattern.
-- `h`: grid size in mm. Use at least 6 across the thinnest loaded member. A finer grid gives a lower, truer number,
-  so only compare runs made at the same `h`. Time is about 1 s per 850 elements per orientation.
+- `h`: grid size in mm. Use at least 6 across the thinnest loaded member. The numbers move a few percent either way
+  with grid size, and not always downwards as the grid gets finer, so only compare runs made at the same `h` and
+  trust rankings over values. `--grid-spread` measures the noise. Time is about 1 s per 850 elements per orientation.
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
   `radius`, optional `from` / `to` along the axis; only the two `center` values across the axis are used),
-  `{"surface": true}`, and `all` to intersect them.
-- `fixed` holds a region still (a screw in its hole). `push_only` is a surface that can push back but not pull, such
+  `{"surface": true}`, and `all` to intersect them. A plane takes `"tol"` (mm) to widen or narrow its half-cell band.
+- `fixed` holds a region still (a screw in its hole). `"dofs": "x"` (or `"xy"`, ...) holds it along those axes only.
+  Every piece that carries load needs something that holds it along the load, or the run stops and names the axis.
+  `push_only` is a surface that can push back but not pull, such
   as a wall behind a bracket: at `max` it pushes toward minus, at `min` toward plus; `"pushes": "+x"` overrides. One
-  push-only plane per case.
+  push-only plane per case; a second is an error.
 - `force` is the total force on the part over the selected region, in newtons, shared equally between its nodes.
   Results scale with load, so 100 N is a fine test load.
 - **A set displacement in place of a force** (press fit, snap fit, crush rib): `{"displacement": [0, 0.3, null],
@@ -119,6 +128,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
   because a rigid support makes the stress there unreal.
 - `"buckling": true` adds the load at which a thin member bows out.
+- `"view": "z"` sets the axis the stress maps look along (default `"y"`).
 - **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
   freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
@@ -136,8 +146,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   there. It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
   coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer` or `prusa-slicer` on PATH; with
   none it logs `not slicing` and uses the estimate. Sliced without supports, skirt or brim. Other slicer settings go
-  in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`. G-code is kept in `results/cache`, so a
-  repeat run does not slice again. Needs the Rust core; one mesh only, not `parts`.
+  in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`. G-code is kept in `cache` inside the results
+  folder (or `$LAYERWISE_CACHE`), so a repeat run does not slice again. Needs the Rust core; one mesh only, not `parts`.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
   then moves about a third as much with grid size. Needs the Rust core.
@@ -148,12 +158,17 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 
 ## Reading the result
 
+`results.json` is a list with one entry per build orientation. Each entry has:
+
+- `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
+- `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
+  with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.
 - `strength.median.first_failure_N`: predicted static load at first failure. It is read at the 99.8th percentile of
   the checked elements, so a single sharp corner or grid step does not set the answer; `worst_element_N` is that
   single worst element, and `elements_past_failure_at_quoted_load` says how many are past the limit at the quoted load.
 - `p25`, `p75`: the same with weak and strong layer adhesion. `tds` uses the filament maker's datasheet, the
   optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
-- `governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
+- `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
   `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
 - `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
   what each screw has to hold.
