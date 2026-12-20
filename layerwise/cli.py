@@ -60,7 +60,7 @@ def main(argv=None):
         print(json.dumps(info, indent=1)); print("views:", png); return 0
     if a.cmd == "materials":
         from . import materials
-        if a.action == "list": print("\n".join(sorted(materials._table())))
+        if a.action == "list": meas, sheet = materials.available(); print("\n".join([f"{f}  (measured layer figures)" for f in meas] + [f"{f}  (datasheet figures)" for f in sheet]))
         elif a.action == "show": print(materials.describe(materials.material(a.arg or "PETG")))
         else:
             from . import mytechfun_import; mytechfun_import.main(a.arg); print("materials table written to", mytechfun_import.OUT)

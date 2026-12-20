@@ -259,10 +259,20 @@ the same `h`, and compare.
 
 ## Materials
 
-PETG works out of the box. Its layer figures are family medians from MyTechFun's tests (mytechfun.com), used with his
-credit. Other filaments need his full results table, which is for his Patreon supporters: the user gets the workbook
-from https://www.patreon.com/mytechfun and runs `layerwise materials import <workbook.xlsx>`. It stays on their
-machine. Never commit it or anything built from it. A user can also pass their own measured figures.
+`layerwise materials list` shows what works on this machine, and `layerwise materials show PLA` every figure with
+its source. Each result carries `material_source`. There are three levels, best first:
+
+1. **The user's own figures**: `"material": {...}` in the case.
+2. **Measured layer adhesion.** PETG ships: its layer figures are family medians from MyTechFun's tests
+   (mytechfun.com), used with his credit. His full results table covers the other families and is for his Patreon
+   supporters: the user gets the workbook from https://www.patreon.com/mytechfun and runs
+   `layerwise materials import <workbook.xlsx>`. It stays on their machine. Never commit it or anything built from it.
+3. **Datasheet figures**, for a family with no measured figures here (PLA and PETG-CF so far). Stiffness and in-layer
+   strength are the maker's sheet. A sheet's across-layer strength is for ideal coupons, so it is marked down by as
+   much as PETG prints fall short of PETG's own sheet, and the layer shear ratio is PETG's: both assumptions, and
+   `materials show` says so. The run log says when a case is on datasheet figures.
+
+Do not compare a datasheet run with a measured one as if they were alike: `compare` warns when the two differ.
 
 ## What to say, and what not to
 
