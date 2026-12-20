@@ -1,0 +1,9 @@
+{
+  "mesh": "handle.stl",
+  "h": 1.0,
+  "build_axis": "z",
+  "material": "PETG",
+  "print": {"walls": 4, "line": 0.42, "top": 5, "bottom": 3, "layer": 0.2, "infill": 0.35},
+  "load_case": {"type": "pull_handle", "base": "z min"},
+  "view": "x"
+}

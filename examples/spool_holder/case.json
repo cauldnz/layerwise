@@ -1,0 +1,9 @@
+{
+  "mesh": "spool_holder.stl",
+  "h": 1.5,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 3, "line": 0.42, "top": 5, "bottom": 3, "layer": 0.2, "infill": 0.15},
+  "load_case": {"type": "cantilever_arm", "wall": "z min", "down": "-y", "from": 20, "fixing": "face"},
+  "view": "x"
+}

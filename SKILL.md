@@ -25,7 +25,8 @@ python -m pytest -q         # quick checks, a few seconds
 2. **Inspect the mesh:** `layerwise inspect part.stl` (or `.3mf`). It prints the bounds, the round holes on each outer
    face with centre and diameter, a suggested grid size, and saves three labelled views. For a 3MF it also lists the
    objects and the slicer settings in the file. Use these coordinates for the selectors; do not guess them.
-3. **Write a case file** next to the mesh (schema below).
+3. **Write a case file** next to the mesh (schema below). If the part fits a named load case, use it and check it
+   with `layerwise expand`.
 4. **Run it:** `layerwise run case.json`. It prints the element count and a time estimate first, then progress. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation.
@@ -35,6 +36,36 @@ python -m pytest -q         # quick checks, a few seconds
    sustained-load figure, and the reactions at the fixings. Then say what would raise it.
 7. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet), run again at the same `h`, keep it
    only if the number moved the right way. Log each run.
+
+## Named load cases
+
+For a common kind of part, name the load case and let the tool place the supports and loads from the mesh's bounds and
+screw holes. Put this in the case file in place of `supports` and `loads`:
+
+```json
+"load_case": {"type": "shelf_bracket", "wall": "x max", "down": "-z", "force": 100}
+```
+
+**Always run `layerwise expand case.json` and read the result**: it prints the case with the supports and loads written
+out, which is exactly what will run. Faces are sides of the bounding box (`"x max"`), directions are signed axes
+(`"-z"`), distances are mm from the face named. `force` defaults to 100 N. Supports or loads also listed in the case
+are kept and added.
+
+| `type` | Needs | Optional | What it sets up |
+|---|---|---|---|
+| `shelf_bracket` | `wall`, `down` | `at`, `fixing` | Screws in every hole on the wall face, the wall pushing back, load on the top face (10 mm around `at` mm from the wall if given). |
+| `wall_hook` | `wall`, `down` | `at`, `fixing` | Same fixings, load hung `at` mm from the wall (default two thirds of the way out). |
+| `cantilever_arm` | `wall`, `down` | `from`, `to`, `fixing` | Same fixings, load spread along the arm between `from` and `to` (default the outer three quarters). |
+| `pull_handle` | `base` | `grip`, `pull`, `fixing` | Screws in the base, pulled straight off it over the middle `grip` mm of its length. |
+| `tension_link` | | `axis`, `bite` | One end held, the other pulled, along `axis` (default the longest). `bite` is the length of each end gripped. |
+| `clip` | `mouth`, `opens` | `action`, `depth`, `split` | One jaw tip held at the `mouth` face, the other pushed along `opens`; `"action": "close"` squeezes instead. |
+| `foot` | `floor` | | Floor face held, load pressing on the opposite face, buckling on. |
+| `lug` | `base`, `pin`, `pull` | `fixing` | Screws in the base, load on the wall of the largest hole along the `pin` axis. |
+| `lever` | `pivot` | `held`, `held_length`, `grip`, `push` | Hub hole along `pivot` held, or the `held` end gripped; pushed sideways at the far end. |
+| `beam` | `down` | `span`, `seat`, `at` | Both ends seated, load at mid-span (`at` is a fraction of the span). |
+
+`"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,
+write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) has the reasoning and the weak points.
 
 ## Case file
 

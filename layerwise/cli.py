@@ -1,9 +1,10 @@
-"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR]   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR]   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true")
+    e = sub.add_parser("expand"); e.add_argument("case")
     i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default="0"); i.add_argument("--recentre", action="store_true")
     m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
     a = ap.parse_args(argv)
@@ -18,6 +19,10 @@ def main(argv=None):
         else:
             from . import mytechfun_import; mytechfun_import.main(a.arg); print("materials table written to", mytechfun_import.OUT)
         return 0
+    if a.cmd == "expand":                                                    # a load_case written out as the supports and loads it stands for
+        from . import library
+        ex = library.expand(json.load(open(a.case)), os.path.dirname(os.path.abspath(a.case)))
+        print("{\n" + ",\n".join(f' {json.dumps(k)}: ' + ("[\n  " + ",\n  ".join(json.dumps(x) for x in v) + "\n ]" if k in ("supports", "loads", "parts") else json.dumps(v)) for k, v in ex.items()) + "\n}"); return 0
     from . import case as C, plot
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     res = C.run(case, base, log=(lambda *x: None) if a.quiet else print)

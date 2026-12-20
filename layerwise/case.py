@@ -5,7 +5,7 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 coordinates: plane, box, cylinder, or all-of a list. The result is a prediction, not a rating."""
 import json, os, time, numpy as np
 from scipy.spatial import cKDTree
-from . import fea, materials
+from . import fea, materials, library
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -36,7 +36,7 @@ def first_failure(r, ok, mat, P, pct=99.8):
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
 
 def run(case, base=".", log=print):
-    t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+    case = library.expand(case, base); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object", 0), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
         lo = np.min([m.bounds[0] for m, _ in loaded], 0); n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))

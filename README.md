@@ -37,6 +37,8 @@ real CC BY models to try it on.
 - **Buckling**, for thin struts.
 - **Assemblies.** Several printed parts that bear on each other, and gaps that close under load.
 - **The slicer's own print**, read from G-code, in place of the wall and infill estimate.
+- **Named load cases.** `"load_case": {"type": "wall_hook", ...}` sets up the screws, wall and load for ten common
+  kinds of part; `layerwise expand` shows what it wrote. [Why these ten](docs/load-cases.md).
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
   whether a small change helped.
 
