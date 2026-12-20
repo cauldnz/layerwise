@@ -146,6 +146,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     """dry_run: stop once the supports and loads are placed on the first build orientation, and return their placement
     (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve. shift: move the grid
     origin this fraction of a cell, to measure how much of a result is where the grid happens to fall."""
+    if "load_cases" in case: raise ValueError('"load_cases" runs through the command line: layerwise run case.json (it runs each one and puts the results together)')
     check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]

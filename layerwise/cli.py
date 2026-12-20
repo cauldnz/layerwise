@@ -1,6 +1,48 @@
 """layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
+def run_cases(a, case, base, out):
+    """Several load cases on one part (`"load_cases": [...]`): each is run as its own case into out/<name>/, then the
+    results are put together per build orientation. The load factor of a case is its first-failure load over the load it
+    was given; the case with the lowest governs, and the headline numbers are its. The add and remove advice is the
+    envelope: add where any case wants it, remove only where every case can spare it."""
+    from . import case as C
+    subs = []
+    for i, lc in enumerate(case["load_cases"]):
+        nm = str(lc.get("name", f"case {i + 1}")); sub = {k: v for k, v in case.items() if k != "load_cases"}; sub.update({k: v for k, v in lc.items() if k != "name"})
+        if "load_case" in lc: sub.pop("supports", None) if "supports" not in lc else None; sub.pop("loads", None) if "loads" not in lc else None
+        for q in [sub] + sub.get("parts", []):
+            if "mesh" in q: q["mesh"] = os.path.abspath(os.path.join(base, q["mesh"]))
+        if "gcode" in sub: sub["gcode"] = os.path.abspath(os.path.join(base, sub["gcode"]))
+        C.check_keys(sub); d = os.path.join(out, nm.replace("/", "_").replace(" ", "_")); os.makedirs(d, exist_ok=True); f = os.path.join(d, "case.json"); json.dump(sub, open(f, "w"), indent=1); subs.append((nm, d, f))
+    os.environ.setdefault("LAYERWISE_CACHE", os.path.join(out, "cache"))        # one slice serves every load case
+    for nm, d, f in subs:
+        if not a.quiet: print(f"--- load case: {nm}")
+        main(["run", f, "--out", d, "--no-summary"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
+    if a.dry_run: print("Nothing was solved. Look at setup.png in each of: " + ", ".join(d for _, d, _ in subs)); return 0
+    res = {nm: {r["build_axis"]: r for r in json.load(open(os.path.join(d, "results.json")))} for nm, d, _ in subs}; out_list = []
+    for b in next(iter(res.values())):
+        rows = {nm: res[nm][b] for nm in res if b in res[nm]}; fac = {nm: r["first_failure_N"] / max(r["applied_load_N"], 1e-12) for nm, r in rows.items()}; gov = min(fac, key=fac.get)
+        top = dict(rows[gov]); top["governing_load_case"] = gov
+        top["load_cases"] = {nm: dict(applied_load_N=r["applied_load_N"], first_failure_N=r["first_failure_N"], load_factor=round(fac[nm], 3), governs=r["governs"], sag_mm=r["sag_mm"], hot_spot=(r["hot_spots"] or [{}])[0].get("at_mm"),
+                                      folder=os.path.relpath(d, out)) for (nm, r), (_, d, _) in zip(rows.items(), subs)}
+        blocks = {nm: {json.dumps([q["part"], q["box_mm"]]): q for q in json.load(open(os.path.join(d, f"sensitivity_build_{b}.json")))} for nm, d, _ in subs if nm in rows}
+        env = []
+        for key in next(iter(blocks.values())):
+            qs = {nm: bl[key] for nm, bl in blocks.items() if key in bl}; q0 = next(iter(qs.values())); worst = max(qs, key=lambda nm: qs[nm]["score"])
+            env.append(dict(box_mm=q0["box_mm"], part=q0["part"], mass_g=q0["mass_g"], score=max(q["score"] for q in qs.values()), peak_utilisation=max(q["peak_utilisation"] for q in qs.values()),
+                            energy_per_mass=max(q["energy_per_mass"] for q in qs.values()), busiest_in=worst, spare=all(q["energy_per_mass"] < 0.25 and q["peak_utilisation"] < 0.25 and not q["holds_support_or_load"] and not q.get("kept") for q in qs.values())))
+        big = sorted(q["mass_g"] for q in env); floor = 0.25 * big[len(big) // 2] if big else 0
+        top["sensitivity"] = dict(block_mm=top["sensitivity"]["block_mm"], over="every load case: add where any case wants it, remove only where all can spare it",
+                                  add=[dict(q, verdict=f"add here: busiest in '{q['busiest_in']}', peak {q['peak_utilisation']:.2f} of that case's failure limit") for q in sorted(env, key=lambda q: -q["score"]) if q["score"] >= 0.75 and q["mass_g"] >= floor][:3],
+                                  remove=[dict(q, verdict=f"remove here: {q['mass_g']:.2f} g doing little in every load case") for q in sorted(env, key=lambda q: -q["mass_g"]) if q["spare"] and q["mass_g"] >= floor][:3])
+        out_list.append(top)
+    json.dump(out_list, open(os.path.join(out, "results.json"), "w"), indent=1)
+    for r in [] if a.no_summary else out_list:
+        print(f"build {r['build_axis']}: {r['mass_g']} g; " + "; ".join(f"{nm}: first failure {q['first_failure_N']} N at {q['applied_load_N']:g} N applied (x{q['load_factor']:.2f}), {q['governs']}" for nm, q in r["load_cases"].items()) + f". Governs: {r['governing_load_case']}")
+    if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"), "and one folder per load case")
+    return 0
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
@@ -32,6 +74,7 @@ def main(argv=None):
         print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
     from . import case as C, plot, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
+    if "load_cases" in case: return run_cases(a, case, base, out)
     cache = os.environ.get("LAYERWISE_CACHE") or os.path.join(out, "cache")   # sliced G-code is kept with the results it belongs to
     name = os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")
     def on_setup(S): plot.setup(S, png, f"{name}: supports and loads as placed, before solving ({S['grid_mm']} mm grid)")   # written before the solve, so a run that is stopped still leaves it

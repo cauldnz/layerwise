@@ -616,3 +616,16 @@ def test_gcode_reports_supports_overhangs_and_time(tmp_path):
     assert i["left_out_mm3"] == 0 and i["wall_mm3"] == pytest.approx(1.0 * a, abs=0.06)                                           # the support is counted on its own, not as part of the print
     (tmp_path / "none.gcode").write_text("G1 X1\n"); q = tmp_path / "prusa.gcode"; q.write_text("G1 X1\n" * 50 + "; estimated printing time (normal mode) = 2d 1h 2m 3s\n"); assert gcode.print_time_min(str(q)) == pytest.approx(2 * 1440 + 62.05, abs=0.06)
     assert gcode.print_time_min(str(tmp_path / "s.gcode")) == 90.5 and gcode.print_time_min(str(q.parent / "none.gcode")) is None
+
+def test_several_load_cases_in_one_run(tmp_path, capsys):
+    """Issue #22: on one load case alone, plastic that another case needs is offered for removal."""
+    from layerwise import cli
+    c = _tee(tmp_path, 40.0); mid = c.pop("loads"); tip = [dict(force=[0, 0, -20], where=dict(plane=dict(axis="x", at="max")))]
+    c["load_cases"] = [dict(name="mid arm", loads=mid), dict(name="tip", loads=tip)]; (tmp_path / "case.json").write_text(json.dumps(c)); out = tmp_path / "o"
+    cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"]); said = capsys.readouterr().out; r = json.load(open(out / "results.json"))[0]
+    one = json.load(open(out / "mid_arm" / "results.json"))[0]; far = lambda q: q["box_mm"][1][0] > 60
+    assert any(far(q) for q in one["sensitivity"]["remove"]) and not any(far(q) for q in r["sensitivity"]["remove"])       # the tip is spare for the mid-arm load, but not once the tip load is counted
+    L = r["load_cases"]; assert set(L) == {"mid arm", "tip"} and r["governing_load_case"] == min(L, key=lambda k: L[k]["load_factor"]) and r["first_failure_N"] == L[r["governing_load_case"]]["first_failure_N"]
+    assert L["tip"]["load_factor"] == pytest.approx(L["tip"]["first_failure_N"] / 20, rel=1e-3) and "Governs:" in said and (out / "tip" / "setup.png").exists() and (out / "tip" / "map_build_z.png").exists()
+    c["load_cases"][0]["lods"] = 1; (tmp_path / "case.json").write_text(json.dumps(c))
+    with pytest.raises(ValueError, match="unknown key 'lods'"): cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"])

@@ -62,5 +62,5 @@ load case.
 - `j_hook` and `over_edge_hook` do not find their own geometry: the bar's centre and radius, and the slot's seat and
   two faces, are coordinates you read off `layerwise inspect` or the CAD. Check them with `--dry-run`.
 - `j_hook` holds the bar seat rigidly, so a hook that would open and slide off the bar is not seen.
-- `over_edge_hook` runs one direction at a time. Run it straight down and again with `"tug": 45`, and take the lower:
+- `over_edge_hook` is one direction per load case. Put it in `load_cases` twice, straight down and with `"tug": 45`:
   the tug usually governs, because the hook pivots on the panel's edge. The panel is rigid and frictionless.

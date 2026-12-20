@@ -353,3 +353,8 @@ not turned, and their sliced figures are unchanged.
 | First failure, N | 438 | 436 |
 | Sag at 100 N, mm | 3.70 | 3.72 |
 | Shell cells agreeing with the estimate | | 99% bracket, 91% strut |
+
+**Several load cases in one run** (issue #22). The shower hook with `over_edge_hook` straight down and at a 45 degree
+tug, 100 N each: 708 N and 387 N, the tug governs, and the envelope asks for plastic at the leg (busiest straight
+down) and at the slot corner (busiest in the tug). On a test part, the arm beyond a mid-arm load is offered for
+removal when that case runs alone and is not once a tip load is run with it.
