@@ -1,0 +1,98 @@
+{
+ "parts": [
+  {
+   "name": "bracket",
+   "mesh": "bracket.stl"
+  },
+  {
+   "name": "strut",
+   "mesh": "strut.stl"
+  }
+ ],
+ "h": 1.0,
+ "build_axis": "y",
+ "material": "PETG",
+ "print": {
+  "walls": 4,
+  "line": 0.45,
+  "top": 5,
+  "bottom": 4,
+  "layer": 0.2,
+  "infill": 0.15
+ },
+ "contact": {
+  "clearance": 0.0
+ },
+ "supports": [
+  {
+   "name": "wall screw",
+   "type": "fixed",
+   "where": {
+    "all": [
+     {
+      "part": "bracket"
+     },
+     {
+      "cylinder": {
+       "axis": "x",
+       "center": [
+        0,
+        15,
+        8
+       ],
+       "radius": 6.5,
+       "from": 54
+      }
+     },
+     {
+      "surface": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "wall",
+   "type": "push_only",
+   "where": {
+    "plane": {
+     "axis": "x",
+     "at": "max"
+    }
+   }
+  }
+ ],
+ "loads": [
+  {
+   "force": [
+    0,
+    0,
+    -100
+   ],
+   "where": {
+    "all": [
+     {
+      "part": "bracket"
+     },
+     {
+      "plane": {
+       "axis": "z",
+       "at": "max"
+      }
+     },
+     {
+      "cylinder": {
+       "axis": "z",
+       "center": [
+        8,
+        15,
+        0
+       ],
+       "radius": 6.5
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "view": "y"
+}

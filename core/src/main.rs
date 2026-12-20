@@ -318,21 +318,23 @@ fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
     f.smooth(false, false, o.degree, o.ratio);
 }
 
-struct Problem { n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
+struct Problem { n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
     class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64> }
 
-/// File: "LWS2", then u32 nx ny nz nclass ncand maxit threads has_x0 npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty, then
+/// File: "LWS2", then u32 nx ny nz nclass ncand maxit threads has_x0 npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty tangent, then
 /// class u8[cells], ke f64[nclass x 576], D f64[nclass x 36], fixed u8[dofs], F f64[dofs], cand u64[ncand],
 /// pairs (u64 a, u64 b, f64 gap)[npair], x0 f64[dofs] if has_x0. Little-endian; cells and nodes in C order (last axis
 /// fastest); dof = 3 x node + direction; class 0 = empty. A pair says dof a may not pass dof b: u[a] - u[b] <= gap.
-/// mode bit 0: also find the lowest buckling factors.
+/// `penalty` is the pair spring stiffness; multipliers (augmented Lagrangian) remove the overlap it leaves. `tangent` x
+/// penalty ties a closed, touching pair sideways: 1 = no slip, a small value = nearly frictionless but enough to stop a
+/// loose part drifting. mode bit 0: also find the lowest buckling factors.
 fn read_problem(path: &str) -> Problem {
     let d = std::fs::read(path).expect("cannot read problem file"); assert!(&d[0..4] == b"LWS2", "not a layerwise problem file (LWS2)");
     let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as usize; let fl = |o: usize| f64::from_le_bytes(d[o..o + 8].try_into().unwrap());
     let u8s = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) as usize;
     let (n, nclass, ncand, maxit, threads, has_x0, npair, mode, nmodes, max_levels) = ([u(4), u(8), u(12)], u(16), u(20), u(24), u(28), u(32), u(36), u(40), u(44), u(48));
-    let (tol, sign, h, penalty) = (fl(52), fl(60), fl(68), fl(76));
-    let cells = n[0] * n[1] * n[2]; let dofs = 3 * (n[0] + 1) * (n[1] + 1) * (n[2] + 1); let mut o = 84;
+    let (tol, sign, h, penalty, tangent) = (fl(52), fl(60), fl(68), fl(76), fl(84));
+    let cells = n[0] * n[1] * n[2]; let dofs = 3 * (n[0] + 1) * (n[1] + 1) * (n[2] + 1); let mut o = 92;
     let class = d[o..o + cells].to_vec(); o += cells;
     let f64s = |o: usize, c: usize| -> Vec<f64> { d[o..o + 8 * c].chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect() };
     let ke = f64s(o, nclass * 576); o += 8 * nclass * 576;
@@ -342,7 +344,7 @@ fn read_problem(path: &str) -> Problem {
     let cand: Vec<usize> = (0..ncand).map(|i| u8s(o + 8 * i)).collect(); o += 8 * ncand;
     let pairs: Vec<(usize, usize, f64)> = (0..npair).map(|i| (u8s(o + 24 * i), u8s(o + 24 * i + 8), fl(o + 24 * i + 16))).collect(); o += 24 * npair;
     let x0 = if has_x0 == 1 { f64s(o, dofs) } else { Vec::new() };
-    Problem { n, nclass, tol, sign, h, penalty, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0 }
+    Problem { n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0 }
 }
 
 /// Geometric stiffness of every cell from the stresses of displacement u, at the eight integration points: an 8 x 8
@@ -517,9 +519,12 @@ fn main() {
         let tol = if tight { p.tol } else { loose };
         let ts = Instant::now();
         let mask: Vec<f64> = (0..nd).map(|q| if fixed[q] == 0.0 && !act[q] { used[q] } else { 0.0 }).collect();
-        let links: Vec<Vec<(usize, f64)>> = pairs.iter().zip(&closed).filter(|(_, &c)| c).map(|(q, _)| [(q.0, 1.0), (q.1, -1.0)].into_iter().filter(|e| mask[e.0] > 0.0).collect()).collect();
+        let mut links: Vec<Vec<(usize, f64)>> = pairs.iter().zip(&closed).filter(|(_, &c)| c).map(|(q, _)| [(q.0, 1.0), (q.1, -1.0)].into_iter().filter(|e| mask[e.0] > 0.0).collect()).collect();
+        let ts_ = p.tangent.sqrt();
+        if ts_ > 0.0 { for (q, _) in pairs.iter().zip(&closed).filter(|(q, &c)| c && q.2 <= 1e-9) { for d in 0..3 { if d != q.0 % 3 {
+            let (a, b) = (q.0 - q.0 % 3 + d, q.1 - q.1 % 3 + d); links.push([(a, ts_), (b, -ts_)].into_iter().filter(|e| mask[e.0] > 0.0).collect()); } } } }
         let mut dg = dg0.clone();
-        for gl in &links { for &(q, _) in gl { dg[9 * (q / 3) + 4 * (q % 3)] += p.penalty; } }
+        for gl in &links { for &(q, w) in gl { dg[9 * (q / 3) + 4 * (q % 3)] += p.penalty * w * w; } }
         invert_blocks(&mut dg, Some(&mask));
         let mut l0 = Level { g: g0, fac: [1; 3], cell: cell.clone(), m64: p.ke.clone(), m32: Vec::new(), mask, dinv: dg, links, kpen: p.penalty, lmax: 0.0, x: Vec::new(), b: Vec::new(), r: Vec::new(), d: Vec::new(), t: Vec::new() };
         l0.alloc(); let mut levels = vec![l0];

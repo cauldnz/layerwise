@@ -12,6 +12,7 @@ AX = {"x": 0, "y": 1, "z": 2}
 
 def select(M, sel):
     X = M.X; h = M.h; m = np.ones(M.nn, bool)
+    if "part" in sel: m &= M.node_body == M.part_names.index(sel["part"])
     if "all" in sel:
         for s in sel["all"]: m &= select(M, s)
         return m
@@ -35,8 +36,16 @@ def first_failure(r, ok, mat, P, pct=99.8):
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
 
 def run(case, base=".", log=print):
-    t0 = time.time(); h = float(case.get("h", 1.0)); mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False))
-    solid, lo = voxelise(mesh, h); ne = int(solid.sum()); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
+    t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+    if "parts" in case:                                                      # several meshes, in the positions they are assembled in
+        loaded = [load(os.path.join(base, q["mesh"]), q.get("object", 0), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
+        lo = np.min([m.bounds[0] for m, _ in loaded], 0); n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
+        solid = np.zeros(n, np.int32); info = dict(loaded[0][1]); vol = 0.0
+        for i, (m, _) in enumerate(loaded): solid[voxelise(m, h, lo, n)[0] & (solid == 0)] = i + 1; vol += float(m.volume)
+        info["volume_cm3"] = round(vol / 1000, 2)
+    else:
+        mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
+    ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
     family = case.get("material", "PETG"); mat = materials.material(family) if isinstance(family, str) else family
     cp = case.get("print", {})
@@ -46,7 +55,8 @@ def run(case, base=".", log=print):
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]
     for b in builds:
-        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log); nd = 3 * M.nn
+        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
+        if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m
@@ -61,7 +71,7 @@ def run(case, base=".", log=print):
             if not m.any(): raise ValueError(f"load selects no nodes: {L}")
             f = np.array(L["force"], float); total += f
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
-        P = float(np.linalg.norm(total)); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact); r = M.indices(u)
+        P = float(np.linalg.norm(total)); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0); r = M.indices(u)
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
         ok = (M.scale == 1.0) & ~near; dirn = total / max(P, 1e-12)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(float(M.mass), 2), applied_load_N=round(P, 2),
@@ -79,6 +89,17 @@ def run(case, base=".", log=print):
             res["strength"][level] = first_failure(r, ok, ml, P)
         if all(v["governs"] == "in-layer" for v in res["strength"].values()): res["strength"]["note"] = "in-layer strength governs, so the spread in layer adhesion does not move the answer"
         fmax = np.maximum(np.maximum(r["s1"], 0) / mat["Xt"], np.hypot(np.maximum(r["sn"], 0) / mat["Zt"], r["tau"] / mat["S"]))[ok]
+        # for the next design step: where it is working hardest, and how much plastic is doing almost nothing
+        work = np.where(ok, np.maximum(r["fi_in"], r["fi_il"]), 0.0); res["hot_spots"] = []; left = work.copy(); top = float(work.max()) or 1.0
+        for _ in range(5):
+            e = int(np.argmax(left))
+            if left[e] < 0.5 * top: break
+            res["hot_spots"].append(dict(at_mm=[round(float(v), 1) for v in M.ec[e]], part=names[int(M.ebody[e])], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer", share_of_peak=round(float(left[e] / top), 2)))
+            left[np.linalg.norm(M.ec - M.ec[e], axis=1) < max(5.0, 4 * h)] = 0
+        shell_ok = ok; idle = shell_ok & (work < 0.1 * np.percentile(work[shell_ok], 99.8)) if shell_ok.any() else shell_ok
+        res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
+        p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)
+        if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(np.abs(M.R[[int(q[1]) for q, c in zip(M.pairs, M.closed) if c]]).sum()), 1))
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)

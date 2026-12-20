@@ -10,7 +10,7 @@ M = fea.Model(lab, (0, 0, 0), h, 2, mat=materials.material("PETG"), sym_y=False,
 base = np.nonzero((X[:, 2] < 1e-9) & ~b2)[0]; guide = np.nonzero(b2 & (np.abs(X[:, 0] - 20) < 1e-9) & (X[:, 2] > 16 - 1e-9))[0]
 load = np.nonzero(b2 & (X[:, 2] > 16 - 1e-9) & (np.abs(X[:, 0] - 20) <= 2 + 1e-9))[0]
 fixed = np.concatenate([3 * base + d for d in range(3)] + [3 * guide, 3 * guide + 1]); F = np.zeros(3 * M.nn); F[3 * load + 2] = -200.0 / len(load)
-M.find_pairs(); t = time.time(); u = M.solve(fixed, F, tol=1e-9); t1 = time.time() - t
+M.find_pairs(); M.tangent = 0.0; t = time.time(); u = M.solve(fixed, F, tol=1e-9); t1 = time.time() - t
 pz = [(a, b) for a, b, _ in M.pairs]; closed = int(M.closed.sum()); force = -M.R[[b for a, b in pz]].sum()
 print(f"ours: sag {-u[3 * load + 2].mean():.4f}, {closed} of {len(M.pairs)} pairs closed, {len(M.core_info[chr(112)+"asses"])} passes, {M.core_info[chr(99)+"g_total"]} cg its, {t1:.1f}s", flush=True)
 t = time.time(); u2, S2, _ = ccx.same_mesh(M, fixed, F, contact=ccx.pair_faces(M, 2)); t2 = time.time() - t; r = M.indices(u)

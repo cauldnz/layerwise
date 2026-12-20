@@ -173,13 +173,13 @@ class Model:
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(b"LWS2" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen], "<f8").tobytes())
+                f.write(b"LWS2" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
                 f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
             run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
             if run.returncode != 0: raise RuntimeError("layerwise-core failed: " + run.stderr[-500:])
             raw = np.fromfile(pout, np.uint8)
         info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:17 * nfull][dmap].astype(bool); o = 17 * nfull
-        if buckle: self.mode = raw[o:o + 8 * nfull].view("<f8")[dmap].copy(); o += 8 * nfull; self.buckling_factors = [f for f in info["buckling"]]
+        if buckle: self.mode = raw[o:o + 8 * nfull].view("<f8")[dmap].copy(); o += 8 * nfull; self.buckling_factors = [f for f in info["buckling"]]; self._bk = u
         self.closed = raw[o:o + len(pairs)].astype(bool)
         for q in info["passes"]: self.log(f"    core pass {q['pass']}: {q['held']} held, release {q['release']}, add {q['add']}, cg {q['cg']} its, {q['setup_s'] + q['solve_s']:.1f}s")
         self.core_info = info; held = act.copy(); held[np.asarray(fixed, int)] = True
