@@ -313,3 +313,9 @@ the plastic just outside each screw's own skipped zone, where the rigid screw pa
 
 CalculiX on quadratic tetrahedra gave 225 to 249 N for the L-bracket with y up, which sits between the two. Which
 is nearer a real bracket is a question for a broken part, so the default has not moved (issue #43).
+
+**Overlapping bodies** (issue #53). The spool holder's STL is two closed bodies, plate and arm, that overlap at the
+arm's root. Counting crossings along a ray read the overlap as outside, so the root of the arm was hollow: grid volume
+171.8 cm3 against 192.5 cm3 for the union of the two bodies. Each body is now filled on its own and the results
+joined (190.7 cm3). The example moved from 997, 950, 574 N to 1559, 1580, 812 N. No other example has overlapping
+bodies.

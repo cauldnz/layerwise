@@ -52,10 +52,17 @@ def load(path, obj=None, recentre=False):
     if recentre: info["moved_by"] = (-mesh.bounds[0]).round(4).tolist(); mesh.apply_translation(-mesh.bounds[0])
     info["bounds"] = mesh.bounds.round(3).tolist(); return mesh, info
 
-def voxelise(mesh, h, lo=None, n=None):
+def voxelise(mesh, h, lo=None, n=None, _bodies=True):
     """Cells whose centre is inside the mesh. lo and n place it on a given grid (for several parts on one grid)."""
     if not isinstance(mesh, trimesh.Trimesh): mesh = load(mesh)[0]
     lo = mesh.bounds[0].copy() if lo is None else np.asarray(lo, float); n = np.maximum(1, np.ceil((mesh.bounds[1] - lo) / h - 1e-9).astype(int)) if n is None else np.asarray(n, int)
+    if _bodies and mesh.body_count > 1:                                       # bodies that overlap: counting crossings would read the overlap as outside, so fill each body and join them
+        solid = np.zeros(n, bool); parts = mesh.split(only_watertight=False)
+        for part in parts:
+            if part.volume >= 0: solid |= voxelise(part, h, lo, n, False)[0]
+        for part in parts:                                                    # a shell facing inwards is a cavity in the body round it
+            if part.volume < 0: solid &= ~voxelise(part, h, lo, n, False)[0]
+        return solid, lo
     xc = lo[0] + h * (np.arange(n[0]) + 0.5); solid = np.zeros(n, bool)
     for k in range(n[2]):
         seg = trimesh.intersections.mesh_plane(mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, lo[2] + h * (k + 0.5) + 1e-7])

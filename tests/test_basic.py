@@ -572,3 +572,12 @@ def test_j_hook_on_a_bar(tmp_path):
     c = dict(mesh="j.stl", h=1.0, build_axis="z", load_case=dict(type="j_hook", bar=dict(axis="z", center=[0, 40], radius=8), pull="-y", force=60))
     r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; g = {q["name"]: q for q in r["groups"]}
     assert r["reactions_N"]["bar"][1] == pytest.approx(60.0, abs=0.1) and g["bar"]["box_mm"][0][1] >= 46.5 and g["pull"]["box_mm"][1][1] <= 0 + 3.01 and r["first_failure_N"] > 0   # bears on the top of the bend, pulled at the shank's end
+
+def test_overlapping_bodies_and_cavities_voxelise_right():
+    """Issue #53: two closed bodies that overlap read as a hole where they met (the spool holder's grid was 11% short)."""
+    import trimesh
+    from layerwise.voxelise import voxelise
+    a = trimesh.creation.box([20, 10, 10]); b = trimesh.creation.box([20, 10, 10]); b.apply_translation([10, 0, 0]); m = trimesh.util.concatenate([a, b]); m.apply_translation(-m.bounds[0])
+    assert voxelise(m, 2.0)[0].sum() == 30 * 10 * 10 // 8
+    outer = trimesh.creation.box([20, 20, 20]); inner = trimesh.creation.box([8, 8, 8]); inner.invert(); m = trimesh.util.concatenate([outer, inner]); m.apply_translation(-m.bounds[0])
+    assert voxelise(m, 2.0)[0].sum() == (20 ** 3 - 8 ** 3) // 8                                    # a shell facing inwards is still a cavity
