@@ -19,3 +19,11 @@ def as_sliced(g, shell_at=0.5):
     """(solid, shell, fill): cells with plastic, cells that are mostly wall or skin, and each cell's fill (0 to 1)."""
     cell = g["h"] ** 3; dense = (g["wall"] + g["skin"]) / cell; fill = np.clip((g["wall"] + g["skin"] + g["infill"]) / cell, 0, 1)
     return fill > 0.02, dense >= shell_at, fill
+
+def bead_bins(g, shell, aligned_at=0.8):
+    """Per cell: the bead direction bin (fea.BINS over 180 degrees, as the slicer sees it), or -1 where the cell is not
+    shell or its plastic has no one direction. Alignment is |volume-weighted mean of (cos 2a, sin 2a)|: 1 when every
+    path in the cell runs one way, 0 for a +45/-45 stack. Also returns the share of shell cells that are aligned."""
+    vol = g["wall"] + g["skin"] + g["infill"]; A = np.hypot(g["cos2"], g["sin2"]) / np.maximum(vol, 1e-12)
+    ok = shell & (A >= aligned_at); k = np.round(0.5 * np.arctan2(g["sin2"], g["cos2"]) / (np.pi / fea.BINS)).astype(int) % fea.BINS
+    return np.where(ok, k, -1).astype(np.int8), round(float(ok.sum() / max(shell.sum(), 1)), 3)

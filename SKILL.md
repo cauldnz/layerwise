@@ -79,7 +79,8 @@ python -m pytest -q         # quick checks, a few seconds
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
   freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
-  All parts share one build axis for now.
+  A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures) and `"print"`
+  settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
   between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
 - **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
@@ -92,6 +93,10 @@ python -m pytest -q         # quick checks, a few seconds
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
   then moves about a third as much with grid size. Needs the Rust core.
+- **Bead direction** (with `slice` or `gcode` only): `"bead": true` makes each shell cell whose plastic runs one way
+  (walls, mostly) stiff and strong along the bead and weaker across it; crossed skins stay as they were. The
+  across-bead figures are assumptions (equal to the across-layer ones), so it is off by default: use it to see whether
+  a design leans on plastic being pulled across its walls. Compare runs with the same setting.
 
 ## Reading the result
 

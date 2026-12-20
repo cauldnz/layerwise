@@ -47,6 +47,61 @@ bears on the pillars' inner edges and lifts at its ends. CalculiX uses its surfa
 | 1 mm | 0.3237 / 0.3241 | 0.1256 / 0.1265 | 17.80 / 17.83 | 0.8 / 15 |
 | 0.5 mm | 0.3124 / 0.3125 | 0.1262 / 0.1262 | 21.82 / 21.83 | 8 / 435 |
 
+**A build axis and a material per part** (`two_part_check.py 1.0 mixed`): the same beam and pillars at 1 mm, the base in
+PETG with z up, the beam in a soft made-up material (E 120 / 90 MPa) with x up. In CalculiX each part is its own
+orthotropic material with its own orientation.
+
+| | layerwise | CalculiX |
+|---|---|---|
+| Sag at the load, mm | 4.2738 | 4.2935 |
+| Lift-off at the beam's end, mm | 2.7978 | 2.8076 |
+| Peak stress in the base, MPa | 12.10 | 12.00 |
+| Peak stress in the beam, MPa | 15.03 | 15.06 |
+| Seconds | 0.7 | 18 |
+
+Within 0.5 %, the same gap as the one-material run above; it comes from the two contact methods, not the materials (the
+next check has no contact and agrees to seven digits). Both codes are linear, so a 4 mm sag on a 6 mm beam is a
+comparison of the sums, not a prediction.
+
+**Bead direction** (`bead_check.py`): the example L-bracket sliced by Bambu Studio 2.9.2 (4 walls, 15 % infill), 1.5 mm
+grid, held at its screw hole only, 100 N on the shelf, with `"bead"` on. Each class (shell or infill, one of 8 bead
+directions) is a CalculiX element set with orthotropic constants and its own `*ORIENTATION`.
+
+| Build axis | Classes | Deflection, mm (ours / CalculiX) | Peak stress, MPa | Largest stress difference | Peak in-layer / between-layer index |
+|---|---|---|---|---|---|
+| y | 4 | 8.80284 / 8.80284 | 30.024 / 30.024 | 1e-7 of peak | 0.6583 / 0.4584, both codes |
+| z | 10 | 10.04547 / 10.04547 | 29.290 / 29.290 | 1e-7 of peak | 0.5152 / 1.3483, both codes |
+
+This checks the mechanics (stiffness per class, rotation to the bead direction, stress back in the bead's axes). It
+does not check the material figures across the bead, which are assumptions (`materials.py`: Ey, Yt, Sy default to the
+across-layer Ez, Zt, S), and nothing here has been compared with a printed part.
+
+How aligned is a cell? For each cell the G-code reader keeps the volume-weighted mean of (cos 2a, sin 2a) of the path
+direction; its length is 1 when every line runs one way and 0 for a +45/-45 stack. On the same bracket, three build axes:
+
+| Grid | Wall cells: median (10th percentile) | Skin cells: median | Skin cells at 0.8 or more |
+|---|---|---|---|
+| 0.5 mm | 1.00 (1.00) | 0.71 | 27 to 38 % |
+| 1 mm | 1.00 (0.91 to 0.94) | 0.29 (0.76 for build y, which has few skin cells) | 0 to 1 % |
+| 1.5 mm | 1.00 (0.92) | 0.29 (0.62 for build y) | 0 % (17 % for build y) |
+| 2 mm | 0.98 (0.04 to 0.92) | 0.27 to 0.39 | 0 % |
+
+So walls are aligned at 1 and 1.5 mm (nine cells in ten at 0.9 or more), and crossed skins are not once a cell spans
+five or more layers (1 mm grid, 0.2 mm layers). A cell counts as aligned at 0.8 or more. At 0.5 mm a cell holds two or
+three layers and a third of skin cells pass, so below a 1 mm grid the skin directions are not to be trusted; at 2 mm
+some wall cells mix two directions and drop out. Aligned share of the shell at 1 mm: 70 % (x), 92 % (y), 70 % (z).
+
+Effect on the sliced L-bracket (wall and screw supports as in the example, 100 N, PETG, 1 mm grid), off / on:
+
+| Build axis | Deflection, mm | First failure, N, median | Weak-layer quartile (p25), N | Governs |
+|---|---|---|---|---|
+| x | 10.07 / 10.07 | 114 / 114 | 92 / 92 | between layers |
+| y | 8.27 / 8.40 | 256 / 257 | 256 / 226 | in-layer |
+| z | 10.00 / 10.01 | 187 / 188 | 138 / 138 | between layers |
+
+The ranking (y, z, x) does not change, here or at 1.5 mm. The one visible move is build y at the weak quartile: with the
+across-bead strength as low as the weak-layer figure, tension across the walls starts to govern.
+
 **Buckling in the Rust core** (LOBPCG) gives the same factors as the Python route and CalculiX above.
 
 **G-code.** For the example bracket sliced on its side in Bambu Studio, the reader recovers the slicer's own total to

@@ -13,6 +13,9 @@ Two sources, kept apart:
     what a datasheet does not: how much the layers lose in tension and in shear, one-minute creep, a heat limit.
 
 Fields the rig uses: Ep, Ez, nu, Gz_factor (stiffness, MPa), Xt, Zt, S (strength, MPa), rho (g/mm3).
+Used only where G-code gives a cell one bead direction ("bead": true): Ey, Yt, Sy, the stiffness, tensile strength and
+shear strength across neighbouring beads within one layer. Nothing in our data measures them, so they default to the
+across-layer figures Ez, Zt, S. A dict without them gets the same defaults.
 Extra fields (information for the caller, the solver ignores them): Sp, sustained_factor, creep_60s_factor,
 heat_limit_C, torque_layer_ratio, family, level, anchor, provenance, warnings.
 """
@@ -160,17 +163,18 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     ht, n, src = _get(family, "deform_temp_c")
     prov["heat_limit_C"] = f"{MYTECHFUN}: {src} median 'deform temp' (first movement of a loaded test piece as it is heated; his own test, not HDT), n = {n}" if ht else "no data"
     if a and a.get("hdt_045"): prov["heat_limit_C"] += f". Datasheet HDT for comparison: {a['hdt_045']:g} C at 0.45 MPa, {a['hdt_18']:g} C at 1.8 MPa"
+    for k, z in (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S")): prov[k] = f"ASSUMED = {z}: a bead is taken to bond to its neighbour in the layer no better than to the layer below. Not measured; likely on the low side. Used only with bead directions from G-code"
     prov["nu"] = "ASSUMED 0.38"; prov["Gz_factor"] = "ASSUMED 0.85 of Ez / (2 (1 + nu))"
     if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
 
-    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp,
+    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S,
                 sustained_factor=SUSTAINED, creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
                 family=family, level=level, anchor=aname, provenance=prov, warnings=warn)
 
 
 def describe(m):
     """Plain-text table of a material dict: value and source per field."""
-    keys = ["Ep", "Ez", "nu", "Gz_factor", "Xt", "Zt", "S", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
+    keys = ["Ep", "Ez", "Ey", "nu", "Gz_factor", "Xt", "Zt", "S", "Yt", "Sy", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
     out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}"]
     for k in keys:
         v = m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s}  {m['provenance'].get(k, '')}")

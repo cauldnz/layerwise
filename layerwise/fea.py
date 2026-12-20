@@ -3,9 +3,10 @@
 1. As-printed structure for a build axis, without a slicer: each layer gets its perimeter walls (in-layer distance to
    the outline <= wall count x line width) and top/bottom skins (air within N layers above or below). The rest is
    sparse infill: reduced stiffness, no strength credit. Mass falls out of this.
-2. Transversely isotropic stiffness about the build axis.
-3. Two strength checks per shell element: in-layer (largest in-layer principal tension / Xt) and between layers
-   (sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2)).
+2. Stiffness transversely isotropic about the build axis; each part may have its own build axis and material. Where
+   G-code gives a cell one clear bead direction, that cell is orthotropic: stiff and strong along the bead.
+3. Two strength checks per shell element, in the element's own print axes: in the layer and between layers
+   (Model.indices).
 4. Linear eigenvalue buckling about a solved load case.
 Hex8 elements on a regular grid, multigrid-preconditioned CG, push-only supports by active set. The solve runs in the
 Rust core (core/, all cores) when it has been built, and in pyamg otherwise: same answers, see validation/.
@@ -39,17 +40,36 @@ def core_path():
 PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
 
 
-def D_matrix(m, b):
-    """6x6 stiffness (xx,yy,zz,xy,yz,zx), transversely isotropic about global axis b."""
-    Ep, Ez, nu = m["Ep"], m["Ez"], m["nu"]; nuzp = nu * Ez / Ep
-    Gp = Ep / (2 * (1 + nu)); Gz = m["Gz_factor"] * Ez / (2 * (1 + nu))
-    S = np.zeros((6, 6)); E = [Ep, Ep, Ep]; E[b] = Ez
-    for i in range(3):
-        S[i, i] = 1 / E[i]
-        for j in range(3):
-            if i != j: S[i, j] = -(nuzp / Ez if b in (i, j) else nu / Ep)
-    for s, (i, j) in enumerate(((0, 1), (1, 2), (2, 0))): S[3 + s, 3 + s] = 1 / (Gz if b in (i, j) else Gp)
-    return np.linalg.inv(S)
+BINS = 8                       # bead directions a cell can take: 22.5 degrees apart
+VOIGT = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0))
+
+
+def ortho(m, bead=False):
+    """Engineering constants in the print's own axes: 1 in the layer (along the bead when `bead`), 2 across it in the
+    layer, 3 up through the layers. Returns E (3), nu (12, 13, 23), G (12, 13, 23). Without a bead direction the layer
+    is the same in every in-layer direction. With one, across-bead figures come from Ey (default Ez: see materials)."""
+    Ep, Ez, nu, k = m["Ep"], m["Ez"], m["nu"], m["Gz_factor"]; Ey = m.get("Ey", Ez) if bead else Ep; E = (Ep, Ey, Ez)
+    G = ((k * Ey if bead else Ep) / (2 * (1 + nu)), k * Ez / (2 * (1 + nu)), k * Ez / (2 * (1 + nu)))
+    return E, tuple(nu * E[i] / max(E[i], E[j]) for i, j in ((0, 1), (0, 2), (1, 2))), G
+
+
+def frame(b, angle=0.0):
+    """Columns: the print's axes 1, 2, 3 in mesh coordinates, for build axis b and an in-layer angle as the slicer
+    sees it (slicer x and y are the two mesh axes that follow b in the order x, y, z, x)."""
+    R = np.zeros((3, 3)); p, q = (b + 1) % 3, (b + 2) % 3; c, s = math.cos(angle), math.sin(angle)
+    R[p, 0], R[q, 0], R[p, 1], R[q, 1], R[b, 2] = c, s, -s, c, 1.0; return R
+
+
+def D_matrix(m, b, angle=None):
+    """6x6 stiffness (xx,yy,zz,xy,yz,zx) in mesh axes for build axis b. angle None: transversely isotropic about b.
+    An angle (radians, in the layer): orthotropic, stiff axis along the bead."""
+    E, nu, G = ortho(m, angle is not None); S = np.diag([1 / E[0], 1 / E[1], 1 / E[2], 1 / G[0], 1 / G[2], 1 / G[1]])
+    for (i, j), v in zip(((0, 1), (0, 2), (1, 2)), nu): S[i, j] = S[j, i] = -v / E[i]
+    D = np.linalg.inv(S); R = frame(b, angle or 0.0); C = np.zeros((3, 3, 3, 3))
+    for x, (i, j) in enumerate(VOIGT):
+        for y, (k, l) in enumerate(VOIGT): C[i, j, k, l] = C[j, i, k, l] = C[i, j, l, k] = C[j, i, l, k] = D[x, y]
+    C = np.einsum("ip,jq,kr,ls,pqrs->ijkl", R, R, R, R, C)
+    return np.array([[C[i, j, k, l] for k, l in VOIGT] for i, j in VOIGT])
 
 
 def B_at(q, h):
@@ -94,37 +114,48 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 
 
 class Model:
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None):
-        t0 = time.time(); mat = resolve_material(mat); self.h, self.lo, self.b, self.mat, self.log = h, np.asarray(lo, float), build, mat, log
+    """parts: one dict per part label, any of build (axis 0..2), mat, pr; what is missing comes from build, mat, pr.
+    bead: per cell, the bead direction bin (0..BINS-1, angle = bin x 180/BINS degrees as the slicer sees it) or -1."""
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None):
+        t0 = time.time(); self.h, self.lo, self.log = h, np.asarray(lo, float), log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
+        self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat)), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
+        self.b, self.mat = self.parts[0]["b"], self.parts[0]["mat"]         # the first part's, for one-part callers
         self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None
         if shell is not None: self.shell = shell & solid                    # from the slicer's G-code
         elif solid_print: self.shell = solid.copy()
         else:
             self.shell = np.zeros_like(solid)
-            for b in range(1, self.nbody + 1): self.shell |= as_printed(labels == b, h, build, pr, 1 if sym_y else None)
-        mult = 2 if sym_y else 1
-        self.mass = mult * (float("nan") if mat["rho"] is None else mat["rho"]) * h ** 3 * (self.shell.sum() + pr["infill"] * (solid & ~self.shell).sum())
-        if mass is not None: self.mass = mass
+            for b, q in enumerate(self.parts): self.shell |= as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
+        rho = lambda q: float("nan") if q["mat"]["rho"] is None else q["mat"]["rho"]
+        self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float((self.shell & (labels == b + 1)).sum() + q["pr"]["infill"] * (~self.shell & (labels == b + 1)).sum()) for b, q in enumerate(self.parts)]
+        self.mass = sum(self.part_mass) if mass is None else mass
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
         gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k; NG = int(np.prod(n + 1)); self.NG = NG; self.ebody = labels[ei, ej, ek] - 1
         en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1) + self.ebody[:, None] * NG       # each part keeps its own copy of a shared grid point
         used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn; self.node_body = used // NG; self.used = used; used = used % NG
         ii = used // ((n[1] + 1) * (n[2] + 1)); jj = (used // (n[2] + 1)) % (n[1] + 1); kk = used % (n[2] + 1)
         self.X = self.lo + h * np.stack([ii, jj, kk], 1)
-        self.D = D_matrix(mat, build); self.K0 = Ke(self.D, h); self._K = None
-        self.scale = np.where(self.shell[ei, ej, ek], 1.0, pr["infill_E"])
+        # one class per (part, shell or infill, bead direction): its own stiffness, element matrix and axes
+        isshell = self.shell[ei, ej, ek]; ebin = np.where(isshell, bead[ei, ej, ek], -1) if bead is not None else np.full(ne, -1)
+        keys, self.ecls = np.unique(np.stack([self.ebody, isshell, ebin], 1), axis=0, return_inverse=True); self.ecls = self.ecls.ravel(); self.classes = []
+        if len(keys) > 255: raise ValueError(f"{len(keys)} material classes; the solver takes 255")
+        for part, sh, k in keys:
+            q = self.parts[part]; ang = None if k < 0 else k * math.pi / BINS; sc = 1.0 if sh else q["pr"]["infill_E"]
+            self.classes.append(dict(part=int(part), shell=bool(sh), angle=ang, scale=sc, R=frame(q["b"], ang or 0.0), D=sc * D_matrix(q["mat"], q["b"], ang)))
+        self.Dc = np.stack([c["D"] for c in self.classes]); self.Kc = np.stack([Ke(D, h) for D in self.Dc]); self._K = None
+        self.scale = np.array([c["scale"] for c in self.classes])[self.ecls]; self.aligned = ebin >= 0; self.isshell = self.scale == 1.0      # full infill counts as shell
         dofs = (3 * self.en[:, :, None] + np.arange(3)).reshape(ne, 24); self.dofs = dofs
         self.surf = np.bincount(self.en.ravel(), minlength=nn) < 8
         self.ec = self.lo + h * (np.stack([ei, ej, ek], 1) + 0.5)
-        log(f"  {ne} elements, {nn} nodes, shell {self.shell.sum() / solid.sum():.0%}, mass {self.mass:.1f} g, {time.time() - t0:.0f}s")
+        log(f"  {ne} elements, {nn} nodes, shell {self.shell.sum() / solid.sum():.0%}, mass {self.mass:.1f} g, {len(keys)} classes, {time.time() - t0:.0f}s")
 
     @property
     def K(self):
         """Assembled stiffness matrix: built on first use (the pyamg path and buckling need it, the Rust core does not)."""
         if self._K is None:
             rows = np.repeat(self.dofs, 24, 1).ravel(); cols = np.tile(self.dofs, (1, 24)).ravel(); nd = 3 * self.nn
-            self._K = sp.csr_matrix(((self.scale[:, None] * self.K0.ravel()[None]).ravel(), (rows, cols)), shape=(nd, nd))
+            self._K = sp.csr_matrix((self.Kc[self.ecls].ravel(), (rows, cols)), shape=(nd, nd))
         return self._K
 
     def find_pairs(self, clearance=0.0, reach=0.0):
@@ -156,26 +187,24 @@ class Model:
         self.pairs = out; return out
 
     def _solve_core(self, exe, fixed, F, contact, tol, buckle=0):
-        """Hand the solve to the Rust core: a class per cell (1 shell, 2 infill), one element matrix per class. Parts
+        """Hand the solve to the Rust core: a class per cell (0 is empty), one element matrix per class. Parts
         are laid side by side along x in one grid, so each keeps its own nodes; contact pairs tie them together."""
         n0 = self.n; nb = self.nbody; t0 = time.time()
         k2 = int(min(5, max(2, math.ceil(math.log2(max(n0) / 4))))); cc = 2 ** k2; levels = k2 + 1 if nb > 1 else 0      # parts sit a whole coarsest cell apart,
         stride = (-(-int(n0[0]) // cc) + 1) * cc if nb > 1 else 0                                                        # so no multigrid level blends two parts
         n = np.array([(nb - 1) * stride + n0[0], n0[1], n0[2]]); nfull = 3 * int(np.prod(n + 1))
         g = self.used % self.NG; plane = (n0[1] + 1) * (n0[2] + 1); snode = g + self.node_body * stride * plane; dmap = (3 * snode[:, None] + np.arange(3)).ravel()
-        cls = np.zeros(n, np.uint8)
-        for b in range(nb): part = self.labels == b + 1; c = part.astype(np.uint8); c[part & ~self.shell] = 2; cls[b * stride: b * stride + n0[0]] = c
-        soft = self.scale[self.scale != 1.0]; sf = soft[0] if len(soft) else 1.0
-        ke = np.stack([self.K0, sf * self.K0]); dm = np.stack([self.D, sf * self.D]); pairs = self.pairs or []
+        cls = np.zeros(n, np.uint8); ei, ej, ek = self.eijk; cls[ei + self.ebody * stride, ej, ek] = self.ecls + 1
+        ke, dm = self.Kc, self.Dc; pairs = self.pairs or []
         pr_ = np.zeros(len(pairs), dtype=[("a", "<u8"), ("b", "<u8"), ("g", "<f8")])
         if pairs: pa = np.array(pairs); pr_["a"] = dmap[pa[:, 0].astype(int)]; pr_["b"] = dmap[pa[:, 1].astype(int)]; pr_["g"] = pa[:, 2]
-        pen = float(os.environ.get("LAYERWISE_PENALTY", 2.0)) * float(self.K0.diagonal().max())
+        pen = float(os.environ.get("LAYERWISE_PENALTY", 2.0)) * float(max(K.diagonal().max() for K in self.Kc))
         fx = np.zeros(nfull, np.uint8); fx[dmap[np.asarray(fixed, int)]] = 1; Ff = np.zeros(nfull); Ff[dmap] = F
         cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); sgn = float(contact[1]) if contact is not None else 0.0
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(b"LWS2" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
+                f.write(b"LWS2" + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
                 f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
             run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
             if run.returncode != 0: raise RuntimeError("layerwise-core failed: " + run.stderr[-500:])
@@ -219,16 +248,20 @@ class Model:
         self.u = u; self.act = act; self.R = self.K @ u - F; self.held = held
         return u
 
-    def indices(self, u):
-        m = self.mat; B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = (eps @ self.D.T) * self.scale[:, None]
-        b = self.b; p, q = [a for a in range(3) if a != b]
-        sh = {(0, 1): 3, (1, 2): 4, (0, 2): 5}
-        sn = sig[:, b]; tau = np.hypot(sig[:, sh[tuple(sorted((b, p)))]], sig[:, sh[tuple(sorted((b, q)))]])
-        spp, sqq, spq = sig[:, p], sig[:, q], sig[:, sh[(p, q)]]
-        s1 = (spp + sqq) / 2 + np.hypot((spp - sqq) / 2, spq); s2 = (spp + sqq) / 2 - np.hypot((spp - sqq) / 2, spq)
-        fi_in = np.maximum(s1, 0) / m["Xt"]; fi_il = np.hypot(np.maximum(sn, 0) / m["Zt"], tau / m["S"])
-        isshell = self.scale == 1.0
-        return dict(sig=sig, fi_in=np.where(isshell, fi_in, 0), fi_il=np.where(isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)
+    def indices(self, u, mats=None):
+        """Stress at each element's centre, turned into the element's own print axes, and the two strength indices.
+        mats: one material per part to take the strengths from (default: the parts' own).
+        Between layers: sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2).
+        In the layer, no bead direction: largest in-layer principal tension / Xt. With one: the larger of tension along
+        the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2)."""
+        B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], eps)
+        T = sig[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3); R = np.stack([c["R"] for c in self.classes])[self.ecls]
+        L = np.einsum("eji,ejk,ekl->eil", R, T, R); sa, sb, sab, sn = L[:, 0, 0], L[:, 1, 1], L[:, 0, 1], L[:, 2, 2]; tau = np.hypot(L[:, 0, 2], L[:, 1, 2])
+        s1 = (sa + sb) / 2 + np.hypot((sa - sb) / 2, sab); s2 = (sa + sb) / 2 - np.hypot((sa - sb) / 2, sab)
+        ms = mats or [q["mat"] for q in self.parts]; get = lambda k, alt=None: np.array([m.get(k, m[alt]) if alt else m[k] for m in ms])[self.ebody]
+        fi_in = np.where(self.aligned, np.maximum(np.maximum(sa, 0) / get("Xt"), np.hypot(np.maximum(sb, 0) / get("Yt", "Zt"), sab / get("Sy", "S"))), np.maximum(s1, 0) / get("Xt"))
+        fi_il = np.hypot(np.maximum(sn, 0) / get("Zt"), tau / get("S"))
+        return dict(sig=sig, fi_in=np.where(self.isshell, fi_in, 0), fi_il=np.where(self.isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)
 
     def buckling(self, u=None, k=4, sigma=None):
         """Linear (eigenvalue) buckling about the solved state: smallest factor f > 0 with (K + f Kg) x = 0, where Kg
@@ -245,7 +278,7 @@ class Model:
         for a in (-g, g):
             for b in (-g, g):
                 for c in (-g, g):
-                    sig = ((ue @ B_at((a, b, c), h).T) @ self.D.T) * self.scale[:, None]; dN = np.zeros((8, 3))
+                    sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], ue @ B_at((a, b, c), h).T); dN = np.zeros((8, 3))
                     for i in range(8):
                         for d in range(3):
                             o = [1 + XI[i, m] * (a, b, c)[m] for m in range(3)]; o[d] = XI[i, d]; dN[i, d] = o[0] * o[1] * o[2] / 8
