@@ -201,3 +201,33 @@ def test_parts_case_with_own_settings(tmp_path):
     r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; p = r["parts"]
     assert p["block"]["build_axis"] == "x" and p["pad"]["build_axis"] == "z" and p["pad"]["material"] == "custom" and p["pad"]["mass_g"] == pytest.approx(1.2e-3 * 1200, rel=1e-6)
     assert r["mass_g"] == pytest.approx(p["block"]["mass_g"] + p["pad"]["mass_g"], abs=0.02) and r["contact"]["force_N"] == pytest.approx(100, rel=1e-2)
+
+def _block(tmp_path):
+    import trimesh
+    rot = trimesh.transformations.rotation_matrix; hz = trimesh.creation.cylinder(3, 40); hz.apply_translation([-20, 0, 0])
+    hy = trimesh.creation.cylinder(3, 40); hy.apply_transform(rot(math.pi / 2, [1, 0, 0])); hy.apply_translation([15, 0, 0])
+    m = trimesh.boolean.difference([trimesh.creation.box([60, 30, 20]), hz, hy]); m.apply_translation(-m.bounds[0]); m.export(tmp_path / "block.stl")
+    return dict(mesh="block.stl", h=2.5, build_axis="z")
+
+def test_load_case_matches_the_hand_written_one():
+    import json, os
+    from layerwise import library
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); hand = cs.pop("supports"); cs.pop("loads")
+    ex = library.expand(dict(cs, load_case=dict(type="shelf_bracket", wall="x max", down="-z", at=18)), here)
+    assert [s["where"] for s in ex["supports"]] == [s["where"] for s in hand] and ex["loads"][0]["force"] == [0, 0, -100] and "load_case" not in ex
+
+@pytest.mark.parametrize("lc", [dict(type="shelf_bracket", wall="z min", down="-y"), dict(type="wall_hook", wall="z min", down="-y", at=12), dict(type="cantilever_arm", wall="z min", down="+x", **{"from": 12}),
+                                dict(type="pull_handle", base="z min"), dict(type="tension_link"), dict(type="clip", mouth="x max", opens="z", action="close"), dict(type="foot", floor="y min"),
+                                dict(type="lug", base="z max", pin="y", pull="-z"), dict(type="lever", pivot="z"), dict(type="lever", pivot="y", held="x min", push="-z"), dict(type="beam", down="-z")])
+def test_every_load_case_runs_and_balances(tmp_path, lc):
+    from layerwise import case as C
+    r = C.run(dict(_block(tmp_path), load_case=dict(lc, force=50), buckling=False), str(tmp_path), log=lambda *a: None)[0]
+    assert r["applied_load_N"] == 50 and r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.5)
+
+def test_load_case_errors_say_what_to_do(tmp_path):
+    from layerwise import library
+    cs = _block(tmp_path); ex = lambda **lc: library.expand(dict(cs, load_case=lc), str(tmp_path))
+    with pytest.raises(ValueError, match="choose from"): ex(type="bracket")
+    with pytest.raises(ValueError, match="needs \\['wall', 'down'\\]"): ex(type="wall_hook", wall="z min", downward="-y")
+    with pytest.raises(ValueError, match='holes are on.*"fixing": "face"'): ex(type="wall_hook", wall="x min", down="-y")
+    assert ex(type="wall_hook", wall="x min", down="-y", fixing="face")["supports"][0]["type"] == "fixed" and ex(type="foot", floor="z min")["buckling"] is True

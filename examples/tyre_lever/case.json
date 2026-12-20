@@ -1,0 +1,9 @@
+{
+  "mesh": "tyre_lever.stl",
+  "h": 0.75,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 5, "line": 0.42, "top": 4, "bottom": 3, "layer": 0.2, "infill": 0.15},
+  "load_case": {"type": "lever", "pivot": "z", "held": "y min", "held_length": 12, "force": 50},
+  "view": "z"
+}

@@ -1,0 +1,9 @@
+{
+  "mesh": "shelf_bracket.stl",
+  "h": 1.5,
+  "build_axis": "z",
+  "material": "PETG",
+  "print": {"walls": 3, "line": 0.42, "top": 4, "bottom": 3, "layer": 0.24, "infill": 0.2},
+  "load_case": {"type": "shelf_bracket", "wall": "x max", "down": "+y", "at": 140},
+  "view": "z"
+}
