@@ -267,7 +267,8 @@ its source. Each result carries `material_source`. There are three levels, best 
    (mytechfun.com), used with his credit. His full results table covers the other families and is for his Patreon
    supporters: the user gets the workbook from https://www.patreon.com/mytechfun and runs
    `layerwise materials import <workbook.xlsx>`. It stays on their machine. Never commit it or anything built from it.
-3. **Datasheet figures**, for a family with no measured figures here (PLA and PETG-CF so far). Stiffness and in-layer
+3. **Datasheet figures**, for a family with no measured figures here (PLA, PLA-CF, PETG-CF, ABS and ASA so far, on
+   Bambu Lab's sheets). Stiffness and in-layer
    strength are the maker's sheet. A sheet's across-layer strength is for ideal coupons, so it is marked down by as
    much as PETG prints fall short of PETG's own sheet, and the layer shear ratio is PETG's: both assumptions, and
    `materials show` says so. The run log says when a case is on datasheet figures.
