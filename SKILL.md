@@ -80,7 +80,7 @@ are kept and added.
 | `lever` | `pivot` | `held`, `held_length`, `grip`, `push` | Hub hole along `pivot` held, or the `held` end gripped; pushed sideways at the far end. |
 | `beam` | `down` | `span`, `seat`, `at` | Both ends seated, load at mid-span (`at` is a fraction of the span). |
 | `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
-| `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: run both and take the lower. |
+| `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: put both in `load_cases` and the lower governs. |
 
 `"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,
 write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) has the reasoning and the weak points.
@@ -150,6 +150,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
   warns when the peak is above 1.2 and beside a push-only support, and modelling the other body as a fixture part with contact settles it.
 - `"buckling": true` adds the load at which a thin member bows out.
+- **Several load cases on one part**: `"load_cases": [{"name": "down", "loads": [...]}, {"name": "tug", "loads": [...]}]`.
+  Each entry may set `supports`, `loads` or a `load_case`, and anything it leaves out comes from the case. Each is
+  run into its own folder under the results, with its own `setup.png` and maps. The top `results.json` then gives,
+  per build orientation, every case's first failure and `load_factor` (first failure over the load that case was
+  given), names the `governing_load_case` (the lowest factor) and carries its numbers as the headline, so `compare`
+  judges on it. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
+  spare it. Give each case the load it really sees, since the factors are compared.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
   sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
 - `"view": "z"` sets the axis the stress maps look along. The default is the axis the part is thinnest in, so the
