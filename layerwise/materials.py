@@ -41,6 +41,11 @@ TDS = {
                       src="Bambu ABS TDS V2.0 (additive-x.com/shop/mpattachments/file/viewonline/id/566/product_id/2315)"),
     "Bambu ASA": dict(family="ASA", Ep=1920.0, Ez=1650.0, Xt=37.0, Zt=31.0, rho=1.05e-3, hdt_045=100.0, hdt_18=92.0,
                       src="Bambu ASA TDS V3.0 (polyalkemi.no/wp-content/uploads/2024/01/Bambu_ASA_Technical_Data_Sheet.pdf)"),
+    # PC: the sheet's two HDT figures came back in an order that cannot be right (117 C at 1.8 MPa, 112 C at 0.45), so they are left out until read again.
+    "Bambu PC": dict(family="PC", Ep=2310.0, Ez=1620.0, Xt=62.0, Zt=56.0, rho=1.20e-3,
+                     src="Bambu PC TDS V2.0, dry (additive-x.com/shop/mpattachments/file/viewonline/id/591/product_id/2340)"),
+    "Bambu PAHT-CF": dict(family="PAHT-CF", Ep=4120.0, Ez=1680.0, Xt=88.0, Zt=64.0, rho=1.06e-3, hdt_045=194.0, hdt_18=170.0,
+                          src="Bambu PAHT-CF TDS V2.0, dry state: nylon takes up water and softens (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PAHT-CF_Technical_Data_Sheet.pdf)"),
 }
 DEFAULT_TDS = {t["family"]: name for name, t in TDS.items()}
 
