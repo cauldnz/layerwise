@@ -94,16 +94,18 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 
 
 class Model:
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print):
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None):
         t0 = time.time(); mat = resolve_material(mat); self.h, self.lo, self.b, self.mat, self.log = h, np.asarray(lo, float), build, mat, log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
         self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None
-        if solid_print: self.shell = solid.copy()
+        if shell is not None: self.shell = shell & solid                    # from the slicer's G-code
+        elif solid_print: self.shell = solid.copy()
         else:
             self.shell = np.zeros_like(solid)
             for b in range(1, self.nbody + 1): self.shell |= as_printed(labels == b, h, build, pr, 1 if sym_y else None)
         mult = 2 if sym_y else 1
         self.mass = mult * (float("nan") if mat["rho"] is None else mat["rho"]) * h ** 3 * (self.shell.sum() + pr["infill"] * (solid & ~self.shell).sum())
+        if mass is not None: self.mass = mass
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
         gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k; NG = int(np.prod(n + 1)); self.NG = NG; self.ebody = labels[ei, ej, ek] - 1
         en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1) + self.ebody[:, None] * NG       # each part keeps its own copy of a shared grid point

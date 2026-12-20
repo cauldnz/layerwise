@@ -45,6 +45,13 @@ def run(case, base=".", log=print):
         info["volume_cm3"] = round(vol / 1000, 2)
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
+    sliced = None
+    if "gcode" in case:                                                      # the slicer's own walls, skins and infill; the mesh must sit as it was sliced (z up)
+        from . import gcode as G
+        g = G.read(os.path.join(base, case["gcode"]), h); gs, gshell, gfill = G.as_sliced(g); shift = np.array([g["lo"][0] + 0.04 - mesh.bounds[0][0], g["lo"][1] + 0.04 - mesh.bounds[0][1], 0.0])
+        lo = g["lo"] - shift; solid = voxelise(mesh, h, lo, g["n"])[0]; core = solid & ~gshell; f = float(gfill[core].mean()) if core.any() else 1.0
+        sliced = dict(shell=gshell, infill=round(f, 3), plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum())); info["gcode"] = g["info"]
+        log(f"G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
     family = case.get("material", "PETG"); mat = materials.material(family) if isinstance(family, str) else family
@@ -54,8 +61,9 @@ def run(case, base=".", log=print):
     if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]
+    if sliced: builds = ["z"]; pr["infill"] = sliced["infill"]; pr["infill_E"] = round(min(1.0, 0.5 * sliced["infill"] + 1.6 * sliced["infill"] ** 2), 3)
     for b in builds:
-        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
+        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []
         for s in case["supports"]:

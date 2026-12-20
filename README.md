@@ -22,8 +22,8 @@ build z: 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
-leg. That takes about a minute, or about 13 seconds with the optional Rust solver core
-(`cd core && cargo build --release`; same answers, uses every core). `layerwise inspect` shows a mesh's bounds and screw holes before you
+leg. That takes about a minute, or about 13 seconds with the Rust solver core
+(`cd core && cargo build --release`; same answers, uses every core, and needed for assemblies, G-code and big buckling runs). `layerwise inspect` shows a mesh's bounds and screw holes before you
 write a case, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
 real CC BY models to try it on.
 
@@ -35,6 +35,10 @@ real CC BY models to try it on.
   tensile strength and about 81% of the shear strength (medians of MyTechFun's tests).
 - **Supports that behave.** Screws hold; a wall can push but not pull.
 - **Buckling**, for thin struts.
+- **Assemblies.** Several printed parts that bear on each other, and gaps that close under load.
+- **The slicer's own print**, read from G-code, in place of the wall and infill estimate.
+- **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
+  whether a small change helped.
 
 ## How it is checked
 

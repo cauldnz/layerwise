@@ -5,6 +5,7 @@
 //!
 //! The physics (which element gets which stiffness) stays in Python: it sends a class number per cell and one element
 //! matrix per class. File formats are in `read_problem` and `main`.
+mod gcode;
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -479,7 +480,8 @@ fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() < 3 { eprintln!("usage: layerwise-core problem.bin solution.bin"); std::process::exit(2); }
+    if args.len() == 5 && args[1] == "gcode" { gcode::run(&args[2], args[3].parse().expect("grid size in mm"), &args[4]); return; }
+    if args.len() < 3 { eprintln!("usage: layerwise-core problem.bin solution.bin\n       layerwise-core gcode file.gcode grid_mm out.bin"); std::process::exit(2); }
     let p = read_problem(&args[1]); let t0 = Instant::now();
     if p.threads > 0 { rayon::ThreadPoolBuilder::new().num_threads(p.threads).build_global().unwrap(); }
     let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);

@@ -74,8 +74,17 @@ python -m pytest -q         # quick checks, a few seconds
   Results scale with load, so 100 N is a fine test load.
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
   because a rigid support makes the stress there unreal.
-- `"buckling": true` adds the load at which a thin member bows out. It needs a lot of memory; use a coarser `h` if it
-  fails.
+- `"buckling": true` adds the load at which a thin member bows out.
+- **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":
+  "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
+  freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
+  0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
+  All parts share one build axis for now.
+- **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
+  between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
+- **The slicer's own print**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
+  plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
+  then moves about a third as much with grid size. Needs the Rust core.
 
 ## Reading the result
 
@@ -90,6 +99,15 @@ python -m pytest -q         # quick checks, a few seconds
   what each screw has to hold.
 - `sustained_load_N`: one third of the static figure, a rule of thumb for loads left on. Plastic creeps.
 - `buckling_N` below about twice the first-failure load means a member is too slender.
+- `hot_spots`: up to five places working hardest, with position, part and whether layers or plastic govern there. Put
+  material here, or take load away from here.
+- `idle_share_of_shell`: the share of solid plastic working at under a tenth of the peak. High means mass to remove.
+- `smooth_score_N`: a strength score averaged over the whole part. It moves smoothly with small design changes where
+  `first_failure_N` can jump, so use it to tell whether a small change helped. It is not a failure load.
+- `contact`: how many face pairs ended up touching, and the force across them.
+
+The numbers are for ranking designs and finding the next change, not for rating a part. Change one thing, rerun at
+the same `h`, and compare.
 
 ## Materials
 
