@@ -320,20 +320,23 @@ fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
 }
 
 struct Problem { n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
-    class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64> }
+    class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64>, ubar: Vec<f64>, spring: Vec<f64>, mass: Vec<f64> }
 
-/// File: "LWS2", then u32 nx ny nz nclass ncand maxit threads has_x0 npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty tangent, then
+/// File: "LWS3", then u32 nx ny nz nclass ncand maxit threads extras npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty tangent, then
 /// class u8[cells], ke f64[nclass x 576], D f64[nclass x 36], fixed u8[dofs], F f64[dofs], cand u64[ncand],
-/// pairs (u64 a, u64 b, f64 gap)[npair], x0 f64[dofs] if has_x0. Little-endian; cells and nodes in C order (last axis
+/// pairs (u64 a, u64 b, f64 gap)[npair], then one f64[dofs] for each bit set in `extras`: 1 x0 (starting guess), 2 ubar (the value
+/// each fixed dof is held at, in place of 0), 4 spring (stiffness to ground on that dof), 8 mass (lumped, for the
+/// natural frequencies). Little-endian; cells and nodes in C order (last axis
 /// fastest); dof = 3 x node + direction; class 0 = empty. A pair says dof a may not pass dof b: u[a] - u[b] <= gap.
 /// `penalty` is the pair spring stiffness; multipliers (augmented Lagrangian) remove the overlap it leaves. `tangent` x
 /// penalty ties a closed, touching pair sideways: 1 = no slip, a small value = nearly frictionless but enough to stop a
-/// loose part drifting. mode bit 0: also find the lowest buckling factors.
+/// loose part drifting. mode bit 0: also find the lowest buckling factors (nmodes of them). mode >> 8: how many natural
+/// frequencies to find (needs mass).
 fn read_problem(path: &str) -> Problem {
-    let d = std::fs::read(path).expect("cannot read problem file"); assert!(&d[0..4] == b"LWS2", "not a layerwise problem file (LWS2)");
+    let d = std::fs::read(path).expect("cannot read problem file"); assert!(&d[0..4] == b"LWS3", "not a layerwise problem file (LWS3): rebuild the core or update the Python package");
     let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as usize; let fl = |o: usize| f64::from_le_bytes(d[o..o + 8].try_into().unwrap());
     let u8s = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) as usize;
-    let (n, nclass, ncand, maxit, threads, has_x0, npair, mode, nmodes, max_levels) = ([u(4), u(8), u(12)], u(16), u(20), u(24), u(28), u(32), u(36), u(40), u(44), u(48));
+    let (n, nclass, ncand, maxit, threads, extras, npair, mode, nmodes, max_levels) = ([u(4), u(8), u(12)], u(16), u(20), u(24), u(28), u(32), u(36), u(40), u(44), u(48));
     let (tol, sign, h, penalty, tangent) = (fl(52), fl(60), fl(68), fl(76), fl(84));
     let cells = n[0] * n[1] * n[2]; let dofs = 3 * (n[0] + 1) * (n[1] + 1) * (n[2] + 1); let mut o = 92;
     let class = d[o..o + cells].to_vec(); o += cells;
@@ -344,8 +347,9 @@ fn read_problem(path: &str) -> Problem {
     let f = f64s(o, dofs); o += 8 * dofs;
     let cand: Vec<usize> = (0..ncand).map(|i| u8s(o + 8 * i)).collect(); o += 8 * ncand;
     let pairs: Vec<(usize, usize, f64)> = (0..npair).map(|i| (u8s(o + 24 * i), u8s(o + 24 * i + 8), fl(o + 24 * i + 16))).collect(); o += 24 * npair;
-    let x0 = if has_x0 == 1 { f64s(o, dofs) } else { Vec::new() };
-    Problem { n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0 }
+    let mut extra = |bit: usize| if extras & bit != 0 { o += 8 * dofs; f64s(o - 8 * dofs, dofs) } else { Vec::new() };
+    let (x0, ubar, spring, mass) = (extra(1), extra(2), extra(4), extra(8));
+    Problem { n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0, ubar, spring, mass }
 }
 
 /// Geometric stiffness of every cell from the stresses of displacement u, at the eight integration points: an 8 x 8
@@ -416,8 +420,9 @@ fn jacobi(a: &mut Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
 }
 
 /// The m largest mu with A x = mu K x (K = the level-0 operator, A given), by LOBPCG with one multigrid cycle as the
-/// preconditioner. For buckling A = -Kg and the load factor is 1 / mu.
-fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[f64], &mut [f64]), start: &[f64], m: usize, maxit: usize, tol: f64) -> (Vec<f64>, Vec<f64>, usize) {
+/// preconditioner. For buckling A = -Kg and the load factor is 1 / mu; for natural frequencies A = the mass and
+/// mu = 1 / omega^2. Stops when the first `check` pairs have converged.
+fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[f64], &mut [f64]), start: &[f64], m: usize, check: usize, maxit: usize, tol: f64) -> (Vec<f64>, Vec<Vec<f64>>, usize) {
     let nd = levels[0].g.ndof(); let mask = levels[0].mask.clone(); let mut seed: u64 = 987654321;
     let mut x: Vec<Vec<f64>> = Vec::new();
     for i in 0..m {
@@ -431,7 +436,7 @@ fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[
     let mut kx = Vec::new(); let mut ax = Vec::new(); for v in &x { let (k, a) = images(levels, v); kx.push(k); ax.push(a); }
     let (mut p, mut kp, mut ap): (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>) = (Vec::new(), Vec::new(), Vec::new());
     let (mut w, mut kw, mut aw): (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>) = (Vec::new(), Vec::new(), Vec::new());
-    let mut mu = vec![0f64; m]; let mut its = 0; let mut last = 0.0; let mut steady = 0;
+    let mut mu = vec![0f64; m]; let mut its = 0; let mut last = vec![0f64; check]; let mut steady = 0;
     for it in 0..=maxit {
         // Rayleigh-Ritz on the span of x, w, p
         let mut drop_p = false; let mut done = false;
@@ -465,17 +470,17 @@ fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[
         }
         its = it; if done || it == maxit { break; }
         // residuals, preconditioned
-        w.clear(); kw.clear(); aw.clear(); let mut res0 = 0.0;
+        w.clear(); kw.clear(); aw.clear(); let mut res0 = 0f64;
         for i in 0..m {
             let r: Vec<f64> = ax[i].par_iter().zip(kx[i].par_iter()).map(|(a, k)| a - mu[i] * k).collect();
-            let rn = dot(&r, &r).sqrt() / (mu[i].abs() * dot(&kx[i], &kx[i]).sqrt() + 1e-300); if i == 0 { res0 = rn; }
+            let rn = dot(&r, &r).sqrt() / (mu[i].abs() * dot(&kx[i], &kx[i]).sqrt() + 1e-300); if i < check { res0 = res0.max(rn); }
             levels[0].b.copy_from_slice(&r); vcycle(levels, coarse, o); let mut wv = levels[0].x.clone(); wv.par_iter_mut().zip(mask.par_iter()).for_each(|(w, m)| *w *= m);
             let (k, a) = images(levels, &wv); w.push(wv); kw.push(k); aw.push(a);
         }
-        if (mu[0] - last).abs() <= 1e-9 * mu[0].abs() { steady += 1; } else { steady = 0; } last = mu[0];
+        if (0..check).all(|i| (mu[i] - last[i]).abs() <= 1e-9 * mu[i].abs()) { steady += 1; } else { steady = 0; } last.copy_from_slice(&mu[..check]);
         if res0 < tol || steady >= 3 { break; }
     }
-    (mu, x.swap_remove(0), its)
+    (mu, x, its)
 }
 
 fn main() {
@@ -508,11 +513,16 @@ fn main() {
     let dg0 = diag_blocks(&g0, &cell, &p.ke);
     let used: Vec<f64> = (0..nd).map(|q| if dg0[9 * (q / 3) + 4 * (q % 3)] > 0.0 { 1.0 } else { 0.0 }).collect();
 
+    // fixed dofs held at ubar instead of 0: solve for the rest with f - K ubar, then put ubar back
+    let ubar = if p.ubar.is_empty() { vec![0f64; nd] } else { spread(&|q| p.ubar[q] * p.fixed[q] as f64) };
+    let mut f_free = f.clone();
+    if !p.ubar.is_empty() { let mut t = vec![0f64; nd]; apply(&g0, &cell, &p.ke, &ubar, &mut t); f_free.par_iter_mut().zip(t.par_iter()).for_each(|(f, t)| *f -= t); }
+    let springs: Vec<(usize, f64)> = p.spring.iter().enumerate().filter(|(_, &k)| k > 0.0).map(|(q, &k)| (remap(q), (k / p.penalty).sqrt())).collect();   // a spring to ground is a one-ended link
     let pairs: Vec<(usize, usize, f64)> = p.pairs.iter().map(|&(a, b, gap)| (remap(a), remap(b), gap)).collect();
     let mut closed: Vec<bool> = pairs.iter().map(|q| q.2 <= 1e-9).collect();        // touching pairs start closed
     let mut lam = vec![0f64; pairs.len()];                                           // contact force carried by each pair's multiplier
 
-    let mut act = vec![false; nd]; let mut lmax: Vec<f64> = Vec::new(); let mut log = Vec::new(); let mut total_it = 0; let mut r_full = vec![0f64; nd];
+    let mut act = vec![false; nd]; let mut lmax: Vec<f64> = Vec::new(); let mut log = Vec::new(); let mut total_it = 0; let mut r_full = vec![0f64; nd]; let mut ut = vec![0f64; nd];
     let passes = if cand.is_empty() && pairs.is_empty() { 1 } else if pairs.is_empty() { 40 } else { 80 };
     // while the contact patch is still moving, solve loosely; once it settles, solve to the asked tolerance and check again
     let loose = env("LAYERWISE_LOOSE", 1e-4).max(p.tol); let mut tight = passes == 1;
@@ -525,6 +535,7 @@ fn main() {
         let ts_ = p.tangent.sqrt();
         if ts_ > 0.0 { for (q, _) in pairs.iter().zip(&closed).filter(|(q, &c)| c && q.2 <= 1e-9) { for d in 0..3 { if d != q.0 % 3 {
             let (a, b) = (q.0 - q.0 % 3 + d, q.1 - q.1 % 3 + d); links.push([(a, ts_), (b, -ts_)].into_iter().filter(|e| mask[e.0] > 0.0).collect()); } } } }
+        links.extend(springs.iter().filter(|e| mask[e.0] > 0.0).map(|&e| vec![e]));
         let mut dg = dg0.clone();
         for gl in &links { for &(q, w) in gl { dg[9 * (q / 3) + 4 * (q % 3)] += p.penalty * w * w; } }
         invert_blocks(&mut dg, Some(&mask));
@@ -537,8 +548,8 @@ fn main() {
 
         // preconditioned conjugate gradients on the free dofs
         let tc = Instant::now(); let mask = levels[0].mask.clone();
-        let mut b: Vec<f64> = f.clone();
-        for (i, q) in pairs.iter().enumerate() { if closed[i] { let v = p.penalty * q.2 - lam[i]; b[q.0] += v; b[q.1] -= v; } }   // closed pair: force = lam + penalty x (overlap)
+        let mut b: Vec<f64> = f_free.clone();
+        for (i, q) in pairs.iter().enumerate() { if closed[i] { let v = p.penalty * (q.2 - ubar[q.0] + ubar[q.1]) - lam[i]; b[q.0] += v; b[q.1] -= v; } }   // closed pair: force = lam + penalty x (overlap)
         b.par_iter_mut().zip(mask.par_iter()).for_each(|(b, m)| *b *= m); let bn = dot(&b, &b).sqrt().max(1e-300);
         u.par_iter_mut().zip(mask.par_iter()).for_each(|(u, m)| *u *= m);
         let mut ap = vec![0f64; nd]; levels[0].apply(&u, &mut ap);
@@ -554,12 +565,13 @@ fn main() {
             rel = dot(&r, &r).sqrt() / bn; its += 1;
         }
         total_it += its; kept = Some((levels, coarse));
-        apply(&g0, &cell, &p.ke, &u, &mut r_full); r_full.par_iter_mut().zip(f.par_iter()).for_each(|(r, f)| *r -= f);     // support and contact forces
+        ut.par_iter_mut().zip(u.par_iter()).zip(ubar.par_iter()).for_each(|((t, u), b)| *t = u + b);
+        apply(&g0, &cell, &p.ke, &ut, &mut r_full); r_full.par_iter_mut().zip(f.par_iter()).for_each(|(r, f)| *r -= f);     // support, spring and contact forces
         let (mut release, mut add) = (Vec::new(), Vec::new());
         for &q in &cand { if act[q] { if r_full[q] * p.sign < 0.0 { release.push(q); } } else if fixed[q] == 0.0 && u[q] * p.sign < -1e-7 { add.push(q); } }
         let (mut open, mut shut) = (Vec::new(), Vec::new());
-        let umax = u.par_iter().map(|v| v.abs()).reduce(|| 0.0, f64::max); let mut worst = 0f64;
-        for (i, q) in pairs.iter().enumerate() { let over = u[q.0] - u[q.1] - q.2;
+        let umax = ut.par_iter().map(|v| v.abs()).reduce(|| 0.0, f64::max); let mut worst = 0f64;
+        for (i, q) in pairs.iter().enumerate() { let over = ut[q.0] - ut[q.1] - q.2;
             if closed[i] { let force = lam[i] + p.penalty * over; if force < 0.0 { open.push(i); lam[i] = 0.0; } else { lam[i] = force; worst = worst.max(over.abs()); } }
             else if over > 1e-7 { shut.push(i); } }
         let leaking = worst > 1e-4 * umax;                                             // multipliers still catching up with the overlap
@@ -575,22 +587,33 @@ fn main() {
     // buckling about this state: largest mu of -Kg x = mu K x, load factor 1 / mu
     let mut factors: Vec<f64> = Vec::new(); let mut mode1: Vec<f64> = Vec::new(); let mut eig_its = 0; let te = Instant::now();
     if p.mode & 1 == 1 {
-        let (mut levels, coarse) = kept.take().unwrap();
-        let kg = geometric_cells(&g0, &cell, &p.dmat, p.h, &u);
+        let (levels, coarse) = kept.as_mut().unwrap();
+        let kg = geometric_cells(&g0, &cell, &p.dmat, p.h, &ut);
         let a_apply = |x: &[f64], y: &mut [f64]| apply_minus_kg(&g0, &cell, &kg, x, y);
-        let (mu, v, n_it) = lobpcg(&mut levels, &coarse, &opts, &a_apply, &u, p.nmodes.max(1).min(6), 300, env("LAYERWISE_EIGTOL", 1e-5));
-        factors = mu.iter().map(|&m| if m > 1e-300 { 1.0 / m } else { f64::INFINITY }).collect(); mode1 = v; eig_its = n_it;
+        let (mu, mut v, n_it) = lobpcg(levels, coarse, &opts, &a_apply, &u, p.nmodes.max(1).min(6), 1, 300, env("LAYERWISE_EIGTOL", 1e-5));
+        factors = mu.iter().map(|&m| if m > 1e-300 { 1.0 / m } else { f64::INFINITY }).collect(); mode1 = v.swap_remove(0); eig_its = n_it;
+    }
+    // natural frequencies with the supports and contact as the static solve left them: largest mu of M x = mu K x, f = sqrt(1 / mu) / (2 pi)
+    let want = (p.mode >> 8).min(12); let mut hz: Vec<f64> = Vec::new(); let mut shapes: Vec<Vec<f64>> = Vec::new();
+    if want > 0 {
+        assert!(!p.mass.is_empty(), "natural frequencies need the mass array");
+        let (levels, coarse) = kept.as_mut().unwrap(); let mass = spread(&|q| p.mass[q]);
+        let a_apply = |x: &[f64], y: &mut [f64]| y.par_iter_mut().zip(x.par_iter()).zip(mass.par_iter()).for_each(|((y, x), m)| *y = m * x);
+        let (mu, v, n_it) = lobpcg(levels, coarse, &opts, &a_apply, &[], want + 2, want, 300, env("LAYERWISE_EIGTOL", 1e-5));
+        hz = mu[..want].iter().map(|&m| (1.0 / m.max(1e-300)).sqrt() / (2.0 * std::f64::consts::PI)).collect(); shapes = v; shapes.truncate(want); eig_its += n_it;
     }
     let eig_s = te.elapsed().as_secs_f64();
 
-    // back to the caller's grid: u, support force R = K u - F, the push-only dofs left in contact, which pairs are closed, first buckling mode
+    // back to the caller's grid: u, support force R = K u - F, the push-only dofs left in contact, first buckling mode, which pairs are closed, mode shapes
     let din = gin.ndof(); let mut out = Vec::with_capacity(25 * din);
     let mut back = |v: &dyn Fn(usize) -> Vec<u8>| { for q in 0..din { out.extend_from_slice(&v(remap(q))); } };
-    back(&|q| u[q].to_le_bytes().to_vec()); back(&|q| r_full[q].to_le_bytes().to_vec()); back(&|q| vec![act[q] as u8]);
+    back(&|q| ut[q].to_le_bytes().to_vec()); back(&|q| r_full[q].to_le_bytes().to_vec()); back(&|q| vec![act[q] as u8]);
     if !mode1.is_empty() { back(&|q| mode1[q].to_le_bytes().to_vec()); }
     out.extend(closed.iter().map(|&c| c as u8));
+    for s in &shapes { for q in 0..din { out.extend_from_slice(&s[remap(q)].to_le_bytes()); } }
     std::fs::write(&args[2], out).expect("cannot write solution file");
     let lv: Vec<String> = dims.iter().map(|d| format!("[{}, {}, {}]", d[0], d[1], d[2])).collect();
     let fs: Vec<String> = factors.iter().map(|f| if f.is_finite() { format!("{:.6e}", f) } else { "null".to_string() }).collect();
-    println!("{{\"levels\": [{}], \"cg_total\": {}, \"seconds\": {:.2}, \"threads\": {}, \"buckling\": [{}], \"eigen_its\": {}, \"eigen_s\": {:.2}, \"passes\": [{}]}}", lv.join(", "), total_it, t0.elapsed().as_secs_f64(), rayon::current_num_threads(), fs.join(", "), eig_its, eig_s, log.join(", "));
+    let hs: Vec<String> = hz.iter().map(|f| format!("{:.6e}", f)).collect();
+    println!("{{\"levels\": [{}], \"cg_total\": {}, \"seconds\": {:.2}, \"threads\": {}, \"buckling\": [{}], \"modal_hz\": [{}], \"eigen_its\": {}, \"eigen_s\": {:.2}, \"passes\": [{}]}}", lv.join(", "), total_it, t0.elapsed().as_secs_f64(), rayon::current_num_threads(), fs.join(", "), hs.join(", "), eig_its, eig_s, log.join(", "));
 }
