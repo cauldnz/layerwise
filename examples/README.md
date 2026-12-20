@@ -6,12 +6,12 @@ used under **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/). Each ST
 converted to STL: the object as it sits on the print plate, moved so its lowest corner is at the origin, vertices
 rounded to 0.01 mm. Nothing else was changed. `z` is up off the bed, as the designer sliced it.
 
-| Folder | Model | Designer | Source |
-|---|---|---|---|
-| `shelf_bracket` | Heavy-Duty Reinforced Shelf L-Bracket | Ka/\\/\\il | https://makerworld.com/en/models/2438199 |
-| `handle` | Handle | beirofalone | https://makerworld.com/en/models/65461 |
-| `spool_holder` | Wall Mounted Spool Holder | Iain Willis | https://makerworld.com/en/models/33182 |
-| `carabiner` | Single & Dual Locking Carabiner (Parametric), medium standard body | squinn | https://makerworld.com/en/models/16453 |
+| Folder | Model | Designer | Licence | Source |
+|---|---|---|---|---|
+| `shelf_bracket` | Heavy-Duty Reinforced Shelf L-Bracket | Ka/\\/\\il | CC BY 4.0 | https://makerworld.com/en/models/2438199 |
+| `handle` | Handle | beirofalone | CC BY 4.0 | https://makerworld.com/en/models/65461 |
+| `spool_holder` | Wall Mounted Spool Holder | Iain Willis | CC BY 4.0 | https://makerworld.com/en/models/33182 |
+| `carabiner` | Single & Dual Locking Carabiner (Parametric), medium standard body | squinn | CC BY 4.0 | https://makerworld.com/en/models/16453 |
 
 ## Twist-lock carabiner: CC BY-NC 4.0, not MIT
 
@@ -40,15 +40,21 @@ does not model the gate or the pin.
 
 ## Models rebuilt from a 0.5 mm sampling
 
-These three are also other people's MakerWorld designs. Their STLs are not the designers' meshes: each was sampled from
-the published 3MF on a 0.5 mm grid (0.25 mm for the clip) and rebuilt, so edges are slightly rounded and detail under
-that size is lost. Volumes match the originals within 0.5 %. Licences are as the listings gave them on 20 December 2026.
+These four are also other people's MakerWorld designs, each under its own licence. **Their STLs are changed versions
+of the designers' meshes**: each was sampled from the published 3MF on a 0.5 mm grid (0.25 mm for the clip) and
+rebuilt, so edges are slightly rounded and detail under that size is lost. Volumes are within 0.5 % of the originals
+(1.5 % for the tyre lever). Licences are as the listings gave them on 20 December 2026.
 
 | Folder | Model | Designer | Licence | Source |
 |---|---|---|---|---|
 | `wall_hook` | Perfect Wall Hook | naunick000 | CC BY 4.0 | https://makerworld.com/en/models/64391 |
 | `riser` | 1 inch Risers | user_3541040896 | CC BY 4.0 | https://makerworld.com/en/models/1251304 |
-| `cable_clip` | PTFE / Cable Clip Bambu Lab A1 (mini) without AMS, one of the clips on the plate | schiko | CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/) | https://makerworld.com/en/models/41020 |
+| `tyre_lever` | Bike tire lever / removal tool | yopups | CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/) | https://makerworld.com/en/models/1552108 |
+| `cable_clip` | PTFE / Cable Clip Bambu Lab A1 (mini) without AMS, one of the clips on the plate | schiko | **CC BY-SA 4.0** (https://creativecommons.org/licenses/by-sa/4.0/) | https://makerworld.com/en/models/41020 |
+
+`cable_clip/cable_clip.stl` is **CC BY-SA 4.0, not MIT**: credit schiko, and share any changed version under the same
+licence. The repo's MIT licence does not cover it, nor the CC BY-NC `twist_lock_carabiner` above. The CC BY models
+need their designer credited.
 
 ## Named load cases
 
@@ -61,6 +67,7 @@ Print settings are ours, not the designers'. Same warning as above: our predicti
 | `spool_holder/case.json` | `cantilever_arm`: plate bonded, 100 N spread along the arm, 1.5 mm grid | 847 N (x up), 785 N (y up), 481 N standing up (z up) |
 | `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 528 N, in-layer |
 | `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 21.8 N, in-layer |
+| `tyre_lever/case.json` | `lever`: hook end held over 12 mm, 50 N sideways at the handle end, 0.75 mm grid. It bends about 20 mm at 50 N, more than a linear model is good for, so use it to compare orientations only | 75 N flat as printed (z up), 54 N (x up), 36 N on end (y up) |
 | `riser/case.json` | `foot`: 1000 N pressed on top, 1.5 mm grid, 15 % infill | 76.9 kN, between layers; buckling 98.5 kN |
 | `shelf_bracket/case_library.json` | `shelf_bracket`: same part and settings as `case.json`, load 140 mm out | 914 N, in-layer (hand-written case: 945 N) |
 | `handle/case_library.json` | `pull_handle`: same part and settings as `case.json`, as sliced | 1063 N, between layers (hand-written case: 1051 N) |

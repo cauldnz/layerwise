@@ -56,4 +56,4 @@ load case.
   loaded surface is not checked, so keep `cantilever_arm`'s `from` beyond the root of the arm.
 - `foot` bonds the floor face, so a foot that would rock or lift is not seen.
 - `clip` splits the jaws at the middle of the part unless `split` says where the slot is.
-- `lug`, `lever` and `beam` have run only on test blocks, not on a published model yet.
+- `lug` and `beam` have run only on test blocks, not on a published model yet.
