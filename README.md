@@ -16,13 +16,13 @@ layerwise run examples/l_bracket/case.json
 ```
 
 ```
-build x: 18.46 g, first failure 142.9 N (115.0-162.1), between layers, 7.7 N/g
-build y: 20.83 g, first failure 334.4 N (334.4-334.4), in-layer, 16.1 N/g
-build z: 18.46 g, first failure 227.4 N (167.4-253.8), between layers, 12.3 N/g
+build x: 16.45 g, first failure 110.3 N (88.8-125.1), between layers, 6.7 N/g
+build y: 18.87 g, first failure 254.9 N (254.9-254.9), in-layer, 13.5 N/g
+build z: 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
-leg. That takes about 80 seconds on two cores. `layerwise inspect` shows a mesh's bounds and screw holes before you
+leg. That takes about a minute. `layerwise inspect` shows a mesh's bounds and screw holes before you
 write a case, and Bambu/Orca 3MF files load directly with their slicer settings.
 
 ## What it models
@@ -45,8 +45,8 @@ write a case, and Bambu/Orca 3MF files load directly with their slicer settings.
 
 Linear, static, small deflections. No fatigue, impact or heat. The plastic right around each screw is left out, so
 screw pull-through is not checked; the tool reports the force on each fixing so you can check it yourself. The answer
-falls as the grid gets finer: the example on its side gives 367 N at 1.5 mm, 334 N at 1 mm and 268 N at 0.75 mm, so
-compare designs at one grid size. Treat results as predictions for comparing designs, never as a load rating.
+moves with grid size: the example on its side gives 260 N at 1.5 mm, 255 N at 1 mm and 216 N at 0.75 mm, so compare
+designs at one grid size. Treat results as predictions for comparing designs, never as a load rating.
 
 ## Material data
 

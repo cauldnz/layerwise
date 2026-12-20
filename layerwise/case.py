@@ -36,7 +36,7 @@ def first_failure(r, ok, mat, P, pct=99.8):
 
 def run(case, base=".", log=print):
     t0 = time.time(); h = float(case.get("h", 1.0)); mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False))
-    solid, lo = voxelise(mesh, h); ne = int(solid.sum())
+    solid, lo = voxelise(mesh, h); ne = int(solid.sum()); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
     family = case.get("material", "PETG"); mat = materials.material(family) if isinstance(family, str) else family
     cp = case.get("print", {})

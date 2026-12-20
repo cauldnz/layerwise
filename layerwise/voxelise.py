@@ -49,6 +49,19 @@ def load(path, obj=0, recentre=False):
     info["bounds"] = mesh.bounds.round(3).tolist(); return mesh, info
 
 def voxelise(mesh, h):
-    """mesh: a path or a Trimesh. Returns (solid[i, j, k] bool, lo[3]): voxel (i, j, k) spans lo + h * (i, j, k) .. + h."""
+    """mesh: a path or a Trimesh. Returns (solid[i, j, k] bool, lo[3]): voxel (i, j, k) spans lo + h * (i, j, k) .. + h.
+    A voxel is solid when its centre is inside the mesh: the mesh is cut at each layer of centres and each row is
+    filled between pairs of crossings (even-odd). The grid's volume then tracks the mesh's."""
     if not isinstance(mesh, trimesh.Trimesh): mesh = load(mesh)[0]
-    vox = mesh.voxelized(h).fill(); return np.asarray(vox.matrix, bool), np.asarray(vox.transform[:3, 3], float) - h / 2
+    lo = mesh.bounds[0].copy(); n = np.maximum(1, np.ceil((mesh.bounds[1] - lo) / h - 1e-9).astype(int))
+    xc = lo[0] + h * (np.arange(n[0]) + 0.5); solid = np.zeros(n, bool)
+    for k in range(n[2]):
+        seg = trimesh.intersections.mesh_plane(mesh, plane_normal=[0, 0, 1], plane_origin=[0, 0, lo[2] + h * (k + 0.5) + 1e-7])
+        if len(seg) == 0: continue
+        x0, y0, x1, y1 = seg[:, 0, 0], seg[:, 0, 1], seg[:, 1, 0], seg[:, 1, 1]
+        for j in range(n[1]):
+            y = lo[1] + h * (j + 0.5) + 1e-7; c = (y0 - y) * (y1 - y) < 0
+            if not c.any(): continue
+            xs = np.sort(x0[c] + (y - y0[c]) / (y1[c] - y0[c]) * (x1[c] - x0[c]))
+            solid[:, j, k] = (np.searchsorted(xs, xc) % 2) == 1
+    return solid, lo
