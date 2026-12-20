@@ -82,7 +82,14 @@ python -m pytest -q         # quick checks, a few seconds
   All parts share one build axis for now.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
   between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
-- **The slicer's own print**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
+- **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
+  G-code in place of the wall and infill estimate, so the test is of the real print. Prefer it whenever a slicer is
+  there. It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
+  coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer` or `prusa-slicer` on PATH; with
+  none it logs `not slicing` and uses the estimate. Sliced without supports, skirt or brim. Other slicer settings go
+  in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`. G-code is kept in `results/cache`, so a
+  repeat run does not slice again. Needs the Rust core; one mesh only, not `parts`.
+- **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
   then moves about a third as much with grid size. Needs the Rust core.
 

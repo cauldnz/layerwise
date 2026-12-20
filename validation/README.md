@@ -54,6 +54,20 @@ five digits (13,820.7 against 13,820.64 mm3). At 0.5 mm, 99.5% of the cells it c
 also calls shell. The estimate's mass swings with grid size (18.96 g at 1 mm, 15.76 g at 0.5 mm against 17.38 g
 sliced); with G-code the sag moves 3.6% across 1.5, 1.0 and 0.75 mm grids instead of 12%.
 
+**Slicing in the tool.** The example bracket on its side, sliced by the tool with Bambu Studio 2.9 (4 walls, 15%
+infill, the slicer's defaults otherwise), against the estimate:
+
+| Grid | Estimate: mass, sag, first failure | Sliced: mass, sag, first failure |
+|---|---|---|
+| 1.5 mm | 16.04 g, 8.60 mm, 260 N | 17.18 g, 8.56 mm, 294 N |
+| 1.0 mm | 18.87 g, 8.05 mm, 255 N | 17.18 g, 8.27 mm, 256 N |
+| 0.75 mm | 15.46 g, 9.14 mm, 216 N | 17.18 g, 8.89 mm, 228 N |
+
+The sliced mass is the 17.18 g in the G-code's own header at every grid size. Sag moves 7% across the three grids
+against 13% for the estimate. The failure load still moves with grid size either way, so the rule stands: compare at
+one `h`. On all three build axes the grid turned back from the slicer matches the mesh cell for cell (20,136 of
+20,136 at 1 mm). The Orca and PrusaSlicer routes have not been run.
+
 Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), and the sideways
 tie that stops loose parts drifting.
 

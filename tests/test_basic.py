@@ -1,5 +1,5 @@
 """Fast checks: python -m pytest -q   (about 20 s)"""
-import math, numpy as np, pytest
+import json, math, os, numpy as np, pytest
 from layerwise import fea, materials
 
 def test_petg_card():
@@ -107,3 +107,47 @@ def test_gcode_volume_lands_on_the_grid(tmp_path):
                   "; FEATURE: Sparse infill", "G1 X12 Y12", "G1 X28 Y28 E0.5", "; FEATURE: Support", "G1 X50 Y50", "G1 X60 Y50 E1"]
     p = tmp_path / "t.gcode"; p.write_text("\n".join(lines)); g = gcode.read(str(p), 1.0); a = math.pi * 1.75 ** 2 / 4
     assert g["wall"].sum() == pytest.approx(20 * a, rel=1e-5) and g["infill"].sum() == pytest.approx(2.5 * a, rel=1e-5) and g["info"]["left_out_mm3"] == pytest.approx(5 * a, abs=0.06) and g["n"][0] <= 22
+
+def test_turning_a_build_axis_up_and_back():
+    from layerwise import slicer
+    v = np.array([1.0, 2.0, 3.0]); a = np.zeros((4, 5, 6))
+    for b, k in (("x", 0), ("y", 1), ("z", 2)):
+        T = slicer.to_bed(np.eye(3), b); assert np.linalg.det(T) == pytest.approx(1) and slicer.to_bed(v, b)[2] == v[k]          # a turn, not a mirror, and b ends up as z
+        assert (slicer.from_bed(slicer.to_bed(v, b), b) == v).all() and slicer.from_bed(np.zeros(slicer.to_bed(a.shape, b)), b).shape == a.shape
+
+def _fake_slicer(tmp_path, monkeypatch, body='for a; do [ "$p" = --outputdir ] && d=$a; p=$a; done; echo "; fake" > "$d/plate_1.gcode"'):
+    exe = tmp_path / "bambu-fake.sh"; exe.write_text(f'#!/bin/sh\necho run >> "{tmp_path}/calls"\n{body}\n'); exe.chmod(0o755); monkeypatch.setenv("LAYERWISE_SLICER", str(exe)); return tmp_path / "calls"
+
+def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
+    import trimesh
+    from layerwise import slicer
+    calls = _fake_slicer(tmp_path, monkeypatch); box = trimesh.creation.box([10, 20, 30]); pr = dict(fea.PRINT); go = lambda b, pr: slicer.gcode(box, b, pr, cache=str(tmp_path / "cache"))
+    p = go("z", pr); assert open(p).read() == "; fake\n" and go("z", pr) == p and len(calls.read_text().split()) == 1
+    assert go("x", pr) != p and go("z", dict(pr, walls=2)) != p and len(calls.read_text().split()) == 3
+    process = json.load(open(os.path.join(os.path.dirname(p), "process.json"))); assert process["wall_loops"] == "5" and process["sparse_infill_density"] == "15%"
+    _fake_slicer(tmp_path, monkeypatch, "exit 3")
+    with pytest.raises(RuntimeError, match="slicer failed"): go("y", pr)
+
+def test_no_slicer_falls_back_to_the_estimate(monkeypatch):
+    from layerwise import case as C
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y")
+    monkeypatch.setenv("LAYERWISE_SLICER", "off"); said = []; a = C.run(dict(cs, slice=True), here, log=lambda *x: said.append(" ".join(map(str, x))))[0]; b = C.run(cs, here, log=lambda *x: None)[0]
+    assert any("not slicing" in s for s in said) and "gcode" not in a and a["mass_g"] == b["mass_g"] and a["strength"] == b["strength"]
+
+@needs_core
+def test_gcode_of_a_part_on_its_side_comes_back_in_mesh_coordinates(tmp_path):
+    import trimesh
+    from layerwise import case as C
+    box = trimesh.creation.box([10, 20, 30]); box.apply_translation([10, 17, 24]); lines = ["M83", "; filament_diameter = 1.75"]    # corner at (5, 7, 9); x up, so on the bed it is 20 by 30 and 10 tall
+    for k in range(50): lines += [f"; Z_HEIGHT: {0.2 * (k + 1):.1f}", "; LAYER_HEIGHT: 0.2", "; FEATURE: Outer wall", "G1 X100.2 Y100.2", "G1 X119.8 Y100.2 E2", "G1 X119.8 Y129.8 E2", "G1 X100.2 Y129.8 E2", "G1 X100.2 Y100.2 E2"]
+    p = tmp_path / "side.gcode"; p.write_text("\n".join(lines)); s = C.as_sliced(box, str(p), 1.0, "x"); sh = s["shell"]
+    sh = sh[:, :20, :30]; assert s["solid"].shape == (10, 21, 31) and s["solid"][:, :20, :30].all() and s["solid"].sum() == 6000 and s["lo"] == pytest.approx([5, 6.96, 8.96], abs=0.02)
+    assert sh[:, 0, :].all() and sh[:, -1, :].all() and sh[:, :, 0].all() and sh[:, :, -1].all() and not sh[:, 1:-1, 1:-1].any()   # walls on the y and z faces, none on the x faces
+
+def test_slicing_in_the_tool_end_to_end():
+    from layerwise import case as C, slicer
+    if fea.core_path() is None or slicer.find() is None: pytest.skip("needs the Rust core and a slicer (LAYERWISE_SLICER, or bambu-studio / orca-slicer / prusa-slicer on PATH)")
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y", slice=True)
+    r = C.run(cs, here, log=lambda *a: None)[0]; head = open(r["gcode"]["file"]).read(4000); grams = [float(l.split(":")[-1]) for l in head.splitlines() if "total filament weight" in l]
+    assert r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.5) and r["reactions_N"]["wall screw"][2] == pytest.approx(100, abs=0.5) and 12 < r["mass_g"] < 21
+    if grams: assert r["mass_g"] == pytest.approx(grams[0], abs=0.05)

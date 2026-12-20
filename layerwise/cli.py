@@ -26,7 +26,7 @@ def main(argv=None):
         plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale); r.pop("_fields")
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in res:
-        s = r["strength"]; print(f"build {r['build_axis']}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
+        s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
                                  f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else ""))
     print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json")); return 0
 

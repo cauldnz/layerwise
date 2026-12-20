@@ -1,0 +1,62 @@
+"""Slice inside the tool: hand the mesh and the case's print settings to a slicer's command line and get G-code back.
+
+find() takes $LAYERWISE_SLICER, else bambu-studio, orca-slicer or prusa-slicer on PATH. Bambu Studio and Orca get the
+STL and three small settings files (printer, process, filament); PrusaSlicer gets flags. No supports, skirt or brim.
+G-code is cached by a hash of the mesh as it lies on the bed and the settings. Checked with Bambu Studio 2.9; the Orca
+and PrusaSlicer routes have not been run.
+
+The slicer wants z up. UP[b] lists, for each slicer axis, the mesh axis it takes when mesh axis b points up: a turn,
+never a mirror, with the low end of b on the bed."""
+import hashlib, json, os, shutil, subprocess, numpy as np
+
+UP = {"x": (1, 2, 0), "y": (2, 0, 1), "z": (0, 1, 2)}
+NAMES = ("bambu-studio", "BambuStudio", "orca-slicer", "OrcaSlicer", "prusa-slicer", "PrusaSlicer")
+
+def to_bed(v, b):
+    """Points or a 3-vector in mesh coordinates -> as they lie in the slicer."""
+    return np.asarray(v)[..., list(UP[b])]
+
+def from_bed(a, b):
+    """A grid indexed in slicer axes (or a 3-vector) -> mesh axes."""
+    back = np.argsort(UP[b]); return np.asarray(a)[back] if np.ndim(a) == 1 else np.ascontiguousarray(np.transpose(a, back))
+
+def find():
+    p = os.environ.get("LAYERWISE_SLICER")
+    if p: return None if p == "off" else shutil.which(p)
+    return next((w for w in map(shutil.which, NAMES) if w), None)
+
+def bambu_settings(pr, rho, family, size, extra):
+    """Printer, process and filament for Bambu Studio or Orca. Anything not named keeps the slicer's built-in default."""
+    head = lambda kind: {"type": kind, "name": "layerwise " + kind, "from": "system"}      # "system" passes the CLI's compatibility check without a vendor profile
+    bed = max(256.0, float(max(size[:2])) + 20); w = str(pr["line"]); fits = {"compatible_printers": ["layerwise machine"]}
+    machine = dict(head("machine"), printer_model="layerwise", nozzle_diameter=["0.4"], printable_area=["0x0", f"{bed}x0", f"{bed}x{bed}", f"0x{bed}"], printable_height=str(max(256.0, float(size[2]) + 10)))
+    process = dict(head("process"), **fits, layer_height=str(pr["layer"]), initial_layer_print_height=str(pr["layer"]), wall_loops=str(int(pr["walls"])), top_shell_layers=str(int(pr["top"])),
+                   bottom_shell_layers=str(int(pr["bottom"])), top_shell_thickness="0", bottom_shell_thickness="0", sparse_infill_density=f"{100 * pr['infill']:g}%", skirt_loops="0", brim_type="no_brim", enable_support="0",
+                   **{k: w for k in ("line_width", "outer_wall_line_width", "inner_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width", "top_surface_line_width", "initial_layer_line_width")})
+    process.update({k: str(v) for k, v in extra.items()})
+    filament = dict(head("filament"), **fits, filament_type=[family], filament_density=[f"{rho:g}"], filament_diameter=["1.75"])
+    return dict(machine=machine, process=process, filament=filament)
+
+def prusa_flags(pr, rho, extra):
+    f = {"layer-height": pr["layer"], "first-layer-height": pr["layer"], "perimeters": int(pr["walls"]), "top-solid-layers": int(pr["top"]), "bottom-solid-layers": int(pr["bottom"]), "top-solid-min-thickness": 0,
+         "bottom-solid-min-thickness": 0, "fill-density": f"{100 * pr['infill']:g}%", "extrusion-width": pr["line"], "first-layer-extrusion-width": pr["line"], "skirts": 0, "filament-density": f"{rho:g}"}
+    f.update(extra); return [x for k, v in f.items() for x in ("--" + k.replace("_", "-"), str(v))]
+
+def gcode(mesh, b, pr, rho=1.24, family="PLA", cache="results/cache", extra=None, exe=None):
+    """G-code for the mesh printed with mesh axis b up. Returns its path, or None when there is no slicer."""
+    exe = exe or find()
+    if not exe: return None
+    m = mesh.copy(); m.vertices = to_bed(m.vertices, b); size = m.bounds[1] - m.bounds[0]; prusa = "prusa" in os.path.basename(exe).lower()
+    cfg = prusa_flags(pr, rho, extra or {}) if prusa else bambu_settings(pr, rho, family, size, extra or {})
+    key = hashlib.sha1(np.ascontiguousarray(m.vertices, "<f8").tobytes() + np.ascontiguousarray(m.faces, "<i8").tobytes() + json.dumps([cfg, os.path.basename(exe)], sort_keys=True).encode()).hexdigest()[:16]
+    d = os.path.abspath(os.path.join(cache, key)); out = os.path.join(d, "plate_1.gcode")
+    if os.path.exists(out): return out
+    os.makedirs(d, exist_ok=True); stl = os.path.join(d, "part.stl"); m.export(stl)
+    if prusa: cmd = [exe, "--export-gcode", "--output", out] + cfg + [stl]
+    else:
+        for k, v in cfg.items(): json.dump(v, open(os.path.join(d, k + ".json"), "w"))
+        cmd = [exe, "--load-settings", f"{d}/machine.json;{d}/process.json", "--load-filaments", f"{d}/filament.json", "--slice", "0", "--outputdir", d, "--export-3mf", "sliced.3mf", stl]
+    run = subprocess.run(cmd, capture_output=True, text=True)
+    if run.returncode != 0 or not os.path.exists(out):
+        shutil.rmtree(d, ignore_errors=True); raise RuntimeError(f"slicer failed ({os.path.basename(exe)}, exit {run.returncode}): " + (run.stderr or run.stdout)[-400:])
+    return out

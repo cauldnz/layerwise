@@ -36,7 +36,9 @@ real CC BY models to try it on.
 - **Supports that behave.** Screws hold; a wall can push but not pull.
 - **Buckling**, for thin struts.
 - **Assemblies.** Several printed parts that bear on each other, and gaps that close under load.
-- **The slicer's own print**, read from G-code, in place of the wall and infill estimate.
+- **The slicer's own print.** With `"slice": true` in the case it runs Bambu Studio, Orca or PrusaSlicer itself, once
+  per build orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without
+  a slicer it says so and uses the estimate.
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
   whether a small change helped.
 

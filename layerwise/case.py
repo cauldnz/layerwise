@@ -2,10 +2,11 @@
 
 A case names the mesh, how it sits on the printer (build_axis, in mesh coordinates), the slicer settings, the supports
 (fixed regions, at most one push-only plane such as a wall) and the loads. Regions are picked with selectors in mesh
-coordinates: plane, box, cylinder, or all-of a list. The result is a prediction, not a rating."""
+coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
+(slicer.py). The result is a prediction, not a rating."""
 import json, os, time, numpy as np
 from scipy.spatial import cKDTree
-from . import fea, materials
+from . import fea, materials, slicer, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -35,6 +36,15 @@ def first_failure(r, ok, mat, P, pct=99.8):
     worst = max(float(fin.max()), float(fil.max()), 1e-12)
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
 
+def as_sliced(mesh, path, h, b="z", on_bed=True):
+    """The grid, shell and plastic volume from G-code of the mesh printed with mesh axis b up, turned back to mesh axes so
+    selectors and results stay in mesh coordinates. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
+    g = G.read(path, h); _, shell, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
+    lo = np.array([lo[0] - 0.04, lo[1] - 0.04, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
+    solid = voxelise(m, h, lo, g["n"])[0]; core = solid & ~shell; f = float(fill[core].mean()) if core.any() else 1.0
+    return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), lo=slicer.from_bed(lo, b), infill=round(f, 3),
+                plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
+
 def run(case, base=".", log=print):
     t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
@@ -45,13 +55,6 @@ def run(case, base=".", log=print):
         info["volume_cm3"] = round(vol / 1000, 2)
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
-    sliced = None
-    if "gcode" in case:                                                      # the slicer's own walls, skins and infill; the mesh must sit as it was sliced (z up)
-        from . import gcode as G
-        g = G.read(os.path.join(base, case["gcode"]), h); gs, gshell, gfill = G.as_sliced(g); shift = np.array([g["lo"][0] + 0.04 - mesh.bounds[0][0], g["lo"][1] + 0.04 - mesh.bounds[0][1], 0.0])
-        lo = g["lo"] - shift; solid = voxelise(mesh, h, lo, g["n"])[0]; core = solid & ~gshell; f = float(gfill[core].mean()) if core.any() else 1.0
-        sliced = dict(shell=gshell, infill=round(f, 3), plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum())); info["gcode"] = g["info"]
-        log(f"G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
     family = case.get("material", "PETG"); mat = materials.material(family) if isinstance(family, str) else family
@@ -60,9 +63,17 @@ def run(case, base=".", log=print):
     pr = dict(fea.PRINT); pr.update(cp); pr.setdefault("infill_E", 0.08)
     if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
-    builds = ["z" if b == "as_sliced" else b for b in builds]
-    if sliced: builds = ["z"]; pr["infill"] = sliced["infill"]; pr["infill_E"] = round(min(1.0, 0.5 * sliced["infill"] + 1.6 * sliced["infill"] ** 2), 3)
+    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = os.path.join(base, "results", "cache")
+    if "gcode" in case: builds = ["z"]
+    elif want and ("parts" in case or not fea.core_path() or not slicer.find()):
+        log("not slicing (" + ("several parts" if "parts" in case else "needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
+        solid, lo, pr = est; sliced = None
+        if "gcode" in case: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
+        elif want: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
+        if sliced:
+            solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
+            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []
@@ -115,5 +126,6 @@ def run(case, base=".", log=print):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
         res["seconds"] = round(time.time() - t0, 1); res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
+        if sliced: res["gcode"] = sliced["gcode"]
         res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm]); out.append(res)
     return out
