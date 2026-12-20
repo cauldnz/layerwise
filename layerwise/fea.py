@@ -1,0 +1,170 @@
+"""Layer-aware voxel FEA for FDM-printed parts.
+
+1. As-printed structure for a build axis, without a slicer: each layer gets its perimeter walls (in-layer distance to
+   the outline <= wall count x line width) and top/bottom skins (air within N layers above or below). The rest is
+   sparse infill: reduced stiffness, no strength credit. Mass falls out of this.
+2. Transversely isotropic stiffness about the build axis.
+3. Two strength checks per shell element: in-layer (largest in-layer principal tension / Xt) and between layers
+   (sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2)).
+4. Linear eigenvalue buckling about a solved load case.
+Hex8 elements on a regular grid, AMG-preconditioned CG, push-only supports by active set.
+The material is a dict from materials.material(family, level), with a source for every number.
+"""
+import math, time, numpy as np, scipy.sparse as sp, scipy.sparse.linalg as sla, scipy.ndimage as ndi, pyamg
+
+OFF = np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]])
+XI = 2.0 * OFF - 1
+
+from . import materials as _materials
+
+REQUIRED = ("Ep", "Ez", "nu", "Gz_factor", "Xt", "Zt", "S", "rho")
+
+
+def resolve_material(mat=None):
+    """None -> PETG median; a family name -> its median; a dict is checked and passed through."""
+    if mat is None: mat = "PETG"
+    if isinstance(mat, str): mat = _materials.material(mat)
+    missing = [k for k in REQUIRED if k not in mat]
+    if missing: raise ValueError(f"material dict lacks {missing}; build it with materials.material()")
+    return mat
+
+
+PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
+
+
+def D_matrix(m, b):
+    """6x6 stiffness (xx,yy,zz,xy,yz,zx), transversely isotropic about global axis b."""
+    Ep, Ez, nu = m["Ep"], m["Ez"], m["nu"]; nuzp = nu * Ez / Ep
+    Gp = Ep / (2 * (1 + nu)); Gz = m["Gz_factor"] * Ez / (2 * (1 + nu))
+    S = np.zeros((6, 6)); E = [Ep, Ep, Ep]; E[b] = Ez
+    for i in range(3):
+        S[i, i] = 1 / E[i]
+        for j in range(3):
+            if i != j: S[i, j] = -(nuzp / Ez if b in (i, j) else nu / Ep)
+    for s, (i, j) in enumerate(((0, 1), (1, 2), (2, 0))): S[3 + s, 3 + s] = 1 / (Gz if b in (i, j) else Gp)
+    return np.linalg.inv(S)
+
+
+def B_at(q, h):
+    dN = np.zeros((8, 3))
+    for i in range(8):
+        for d in range(3):
+            o = [1 + XI[i, k] * q[k] for k in range(3)]; o[d] = XI[i, d]; dN[i, d] = o[0] * o[1] * o[2] / 8
+    dN *= 2 / h; B = np.zeros((6, 24))
+    for i in range(8):
+        x, y, z = dN[i]
+        B[0, 3*i] = x; B[1, 3*i+1] = y; B[2, 3*i+2] = z
+        B[3, 3*i] = y; B[3, 3*i+1] = x; B[4, 3*i+1] = z; B[4, 3*i+2] = y; B[5, 3*i] = z; B[5, 3*i+2] = x
+    return B
+
+
+def Ke(D, h):
+    g = 1 / math.sqrt(3); K = np.zeros((24, 24))
+    for a in (-g, g):
+        for b in (-g, g):
+            for c in (-g, g):
+                B = B_at((a, b, c), h); K += B.T @ D @ B * (h / 2) ** 3
+    return K
+
+
+def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
+    """shell mask (walls + top/bottom) for build axis b. mirror_axis: a symmetry plane sits at index 0 of that axis."""
+    s = solid
+    if mirror_axis is not None: s = np.concatenate([np.flip(solid, mirror_axis), solid], mirror_axis)
+    sl = np.moveaxis(s, b, 0); wall = np.zeros_like(sl)
+    for k in range(sl.shape[0]):
+        if sl[k].any(): wall[k] = sl[k] & (ndi.distance_transform_edt(np.pad(sl[k], 1))[1:-1, 1:-1] * h <= pr["walls"] * pr["line"] + 0.5 * h)
+    cap = np.zeros_like(sl)
+    for name, sgn in (("top", 1), ("bottom", -1)):
+        for d in range(1, int(round(pr[name] * pr["layer"] / h)) + 1):
+            sh = np.zeros_like(sl)
+            if sgn > 0: sh[:-d] = sl[d:]
+            else: sh[d:] = sl[:-d]
+            cap |= sl & ~sh
+    shell = np.moveaxis(wall | cap, 0, b)
+    if mirror_axis is not None: shell = np.take(shell, range(solid.shape[mirror_axis], 2 * solid.shape[mirror_axis]), mirror_axis)
+    return shell & solid
+
+
+class Model:
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print):
+        t0 = time.time(); mat = resolve_material(mat); self.h, self.lo, self.b, self.mat, self.log = h, np.asarray(lo, float), build, mat, log
+        self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y
+        self.shell = solid.copy() if solid_print else as_printed(solid, h, build, pr, 1 if sym_y else None)
+        mult = 2 if sym_y else 1
+        self.mass = mult * (float("nan") if mat["rho"] is None else mat["rho"]) * h ** 3 * (self.shell.sum() + pr["infill"] * (solid & ~self.shell).sum())
+        ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
+        gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k
+        en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1)
+        used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn
+        ii = used // ((n[1] + 1) * (n[2] + 1)); jj = (used // (n[2] + 1)) % (n[1] + 1); kk = used % (n[2] + 1)
+        self.X = self.lo + h * np.stack([ii, jj, kk], 1)
+        self.D = D_matrix(mat, build); K0 = Ke(self.D, h)
+        self.scale = np.where(self.shell[ei, ej, ek], 1.0, pr["infill_E"])
+        dofs = (3 * self.en[:, :, None] + np.arange(3)).reshape(ne, 24); self.dofs = dofs
+        rows = np.repeat(dofs, 24, 1).ravel(); cols = np.tile(dofs, (1, 24)).ravel()
+        self.K = sp.csr_matrix(((self.scale[:, None] * K0.ravel()[None]).ravel(), (rows, cols)), shape=(3 * nn, 3 * nn))
+        self.surf = np.bincount(self.en.ravel(), minlength=nn) < 8
+        self.ec = self.lo + h * (np.stack([ei, ej, ek], 1) + 0.5)
+        log(f"  {ne} elements, {nn} nodes, shell {self.shell.sum() / solid.sum():.0%}, mass {self.mass:.1f} g, {time.time() - t0:.0f}s")
+
+    def solve(self, fixed, F, contact=None, tol=1e-7):
+        """fixed: dof ids held at 0. contact: (candidate dof ids, sign, start ids): the support can only push the part
+        in direction sign (active set: release where the support would pull, add where the part penetrates)."""
+        nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd)
+        if contact is not None: cd, sgn, start = contact; act[start] = True
+        for it in range(10):
+            held = act.copy(); held[fixed] = True; free = np.nonzero(~held)[0]
+            Kff = self.K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, max_coarse=500)
+            res = []; uf = ml.solve(F[free], x0=u[free], tol=tol, accel="cg", maxiter=1500, residuals=res)
+            u = np.zeros(nd); u[free] = uf
+            if contact is None: break
+            R = self.K @ u - F
+            release = act & (R * sgn < 0); add = np.zeros(nd, bool); add[cd] = (u[cd] * sgn < -1e-7); add &= ~act
+            self.log(f"    contact it {it}: {act.sum()} held, release {release.sum()}, add {add.sum()}, cg {len(res)} its, {time.time() - t0:.0f}s")
+            if release.sum() + add.sum() <= max(1, 0.02 * act.sum()): break
+            act = (act & ~release) | add
+        self.u = u; self.act = act; self.R = self.K @ u - F; self.held = held
+        return u
+
+    def indices(self, u):
+        m = self.mat; B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = (eps @ self.D.T) * self.scale[:, None]
+        b = self.b; p, q = [a for a in range(3) if a != b]
+        sh = {(0, 1): 3, (1, 2): 4, (0, 2): 5}
+        sn = sig[:, b]; tau = np.hypot(sig[:, sh[tuple(sorted((b, p)))]], sig[:, sh[tuple(sorted((b, q)))]])
+        spp, sqq, spq = sig[:, p], sig[:, q], sig[:, sh[(p, q)]]
+        s1 = (spp + sqq) / 2 + np.hypot((spp - sqq) / 2, spq); s2 = (spp + sqq) / 2 - np.hypot((spp - sqq) / 2, spq)
+        fi_in = np.maximum(s1, 0) / m["Xt"]; fi_il = np.hypot(np.maximum(sn, 0) / m["Zt"], tau / m["S"])
+        isshell = self.scale == 1.0
+        return dict(sig=sig, fi_in=np.where(isshell, fi_in, 0), fi_il=np.where(isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)
+
+    def buckling(self, u=None, k=6, sigma=3.0):
+        """Linear (eigenvalue) buckling about the solved state: smallest factor f > 0 with (K + f Kg) x = 0, where Kg
+        is the geometric stiffness from the element stresses of the last solve. Supports as in that solve (contact
+        patch held). Buckling load = f x applied load. Hex8 elements are too stiff in bending when a member is only a
+        few elements thick, so the factor is an upper bound: see the Euler column check in validate_buckling.py."""
+        u = self.u if u is None else u; h = self.h; ne = len(self.en)
+        sig = ((u[self.dofs] @ B_at((0, 0, 0), h).T) @ self.D.T) * self.scale[:, None]
+        g = 1 / math.sqrt(3); G = np.zeros((3, 3, 8, 8))
+        for a in (-g, g):
+            for b in (-g, g):
+                for c in (-g, g):
+                    dN = np.zeros((8, 3))
+                    for i in range(8):
+                        for d in range(3):
+                            o = [1 + XI[i, m] * (a, b, c)[m] for m in range(3)]; o[d] = XI[i, d]; dN[i, d] = o[0] * o[1] * o[2] / 8
+                    dN *= 2 / h
+                    for i in range(3):
+                        for j in range(3): G[i, j] += np.outer(dN[:, i], dN[:, j]) * (h / 2) ** 3
+        S = np.zeros((ne, 3, 3)); S[:, 0, 0], S[:, 1, 1], S[:, 2, 2] = sig[:, 0], sig[:, 1], sig[:, 2]
+        S[:, 0, 1] = S[:, 1, 0] = sig[:, 3]; S[:, 1, 2] = S[:, 2, 1] = sig[:, 4]; S[:, 0, 2] = S[:, 2, 0] = sig[:, 5]
+        kg = np.einsum("eij,ijab->eab", S, G)                                  # ne x 8 x 8, same for each displacement component
+        rows = np.concatenate([(3 * self.en[:, :, None] + d + 0 * self.en[:, None, :]).ravel() for d in range(3)])
+        cols = np.concatenate([(3 * self.en[:, None, :] + d + 0 * self.en[:, :, None]).ravel() for d in range(3)])
+        Kg = sp.csr_matrix((np.tile(kg.ravel(), 3), (rows, cols)), shape=self.K.shape)
+        free = np.nonzero(~self.held)[0]; Kf = self.K[free][:, free].tocsc(); Kgf = Kg[free][:, free].tocsc()
+        w, v = sla.eigsh(Kf, k=k, M=-Kgf, sigma=sigma, mode="buckling", which="LM")
+        pos = w[w > 1e-6]; f = float(pos.min()) if len(pos) else float("inf")
+        mode = np.zeros(3 * self.nn)
+        if len(pos): mode[free] = v[:, int(np.argmin(np.where(w > 1e-6, w, np.inf)))]
+        return f, mode

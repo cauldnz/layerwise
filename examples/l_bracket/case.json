@@ -1,0 +1,16 @@
+{
+  "mesh": "l_bracket.stl",
+  "h": 1.5,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 4, "line": 0.45, "top": 5, "bottom": 4, "layer": 0.2, "infill": 0.15},
+  "supports": [
+    {"type": "fixed", "where": {"all": [{"cylinder": {"axis": "x", "center": [0, 15, 18], "radius": 6.5, "from": 54}}, {"surface": true}]}},
+    {"type": "push_only", "where": {"plane": {"axis": "x", "at": "max"}}}
+  ],
+  "loads": [
+    {"force": [0, 0, -100], "where": {"all": [{"plane": {"axis": "z", "at": "max"}}, {"cylinder": {"axis": "z", "center": [18, 15, 0], "radius": 6.5}}]}}
+  ],
+  "buckling": false,
+  "view": "y"
+}

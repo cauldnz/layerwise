@@ -1,0 +1,28 @@
+"""layerwise run case.json [--out DIR]   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+import sys, os, json, argparse
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true")
+    m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
+    a = ap.parse_args(argv)
+    if a.cmd == "materials":
+        from . import materials
+        if a.action == "list": print("\n".join(sorted(materials._table())))
+        elif a.action == "show": print(materials.describe(materials.material(a.arg or "PETG")))
+        else:
+            from . import mytechfun_import; mytechfun_import.main(a.arg); print("materials table written to", mytechfun_import.OUT)
+        return 0
+    from . import case as C, plot
+    base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
+    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print)
+    for r in res:
+        scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
+        plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale); r.pop("_fields")
+    json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
+    for r in res:
+        s = r["strength"]; print(f"build {r['build_axis']}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
+                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else ""))
+    print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json")); return 0
+
+if __name__ == "__main__": sys.exit(main())

@@ -1,0 +1,184 @@
+"""Material inputs for the layer-aware rig (layerwise.fea), one dict per filament family.
+
+    from materials import material
+    m = material("PETG")                      # median layer strength, Bambu PETG Basic TDS as the absolute anchor
+    m = material("ABS", level="p25")          # weaker-quartile layer strength, MyTechFun's own MPa as the anchor
+    m["Xt"], m["provenance"]["Xt"]            # every field says where its number came from
+
+Two sources, kept apart:
+  * TDS: manufacturer datasheets read first-hand on 2026-12-20 (ideal, annealed, dried coupons). Absolute anchors for
+    in-layer strength, moduli and density where we have one.
+  * MyTechFun: family medians and quartiles of his printed test pieces (family aggregates,
+    built by summarise_mytechfun.py from the private workbook). The workbook itself is never read here. These carry
+    what a datasheet does not: how much the layers lose in tension and in shear, one-minute creep, a heat limit.
+
+Fields the rig uses: Ep, Ez, nu, Gz_factor (stiffness, MPa), Xt, Zt, S (strength, MPa), rho (g/mm3).
+Extra fields (information for the caller, the solver ignores them): Sp, sustained_factor, creep_60s_factor,
+heat_limit_C, torque_layer_ratio, family, level, anchor, provenance, warnings.
+"""
+import csv, os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHIPPED = os.path.join(HERE, "data", "mytechfun_petg.csv")       # PETG only, with MyTechFun's credit (see README)
+LOCAL = os.path.join(os.environ.get("LAYERWISE_HOME", os.path.join(os.path.expanduser("~"), ".layerwise")), "mytechfun_families.csv")
+AGG = LOCAL if os.path.exists(LOCAL) else SHIPPED
+MYTECHFUN = "MyTechFun family aggregate (mytechfun.com; full table for Patreon supporters)"
+
+# Datasheets opened 2026-12-20. Bending modulus is used for Ep/Ez (our parts bend), X-Y tensile for Xt.
+TDS = {
+    "Bambu PETG Basic": dict(family="PETG", Ep=1790.0, Ez=1580.0, Xt=48.0, Zt=39.0, rho=1.25e-3, hdt_045=69.0, hdt_18=65.0,
+                             src="Bambu PETG Basic TDS V2.0 (additive-x.com/shop/mpattachments/file/viewonline/id/580/product_id/2330)"),
+    "Bambu PLA Basic": dict(family="PLA", Ep=2750.0, Ez=2370.0, Xt=39.0, Zt=35.0, rho=1.24e-3, hdt_045=57.0, hdt_18=54.0,
+                            src="Bambu PLA Basic TDS V2.0 (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf)"),
+    "Bambu PETG-CF": dict(family="PETG-CF", Ep=2890.0, Ez=1680.0, Xt=59.0, Zt=38.0, rho=1.25e-3, hdt_045=74.0, hdt_18=68.0,
+                          src="Bambu PETG-CF TDS V2.0 (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PETG-CF_Technical_Data_Sheet.pdf)"),
+}
+DEFAULT_TDS = {t["family"]: name for name, t in TDS.items()}
+
+# Densities for families with no TDS above: s-clip/src/materials_bambu.py (Bambu figures). Others: pass rho=.
+RHO = {"ABS": 1.05e-3, "ASA": 1.05e-3, "PC": 1.20e-3}
+
+# Assumptions. None is measured.
+NU = 0.38                      # Poisson's ratio
+GZ_FACTOR = 0.85               # interlayer shear modulus as a share of the isotropic value from Ez
+VON_MISES = 3 ** -0.5          # in-layer shear strength / tensile strength
+SUSTAINED = 1 / 3              # rule of thumb: sustained load = static / 3
+EZ_RATIO = {"plain": (1580.0 / 1790.0, "Bambu PETG Basic TDS bending moduli Z / X-Y (PLA Basic gives 2370 / 2750)"),
+            "fibre": (1680.0 / 2890.0, "Bambu PETG-CF TDS bending moduli Z / X-Y")}
+
+_rows = None
+def _table():
+    global _rows
+    if _rows is None:
+        _rows = {r["family"]: r for r in csv.DictReader(open(AGG))}
+    return _rows
+
+
+def _cls(family):
+    return "ALL-CF" if family.endswith("-CF") else "ALL-GF" if family.endswith("-GF") else "ALL-PLAIN"
+
+
+def _get(family, key, stat="median", pool=True):
+    """(value, n, family the number came from). Falls back on the pooled class row when the family has no figure."""
+    col = key if stat == "median" else f"{key}_{stat}"
+    for fam in (family, _cls(family)) if pool else (family,):
+        r = _table().get(fam)
+        if r and r.get(col) not in (None, ""):
+            return float(r[col]), int(float(r[key + "_n"])), fam
+    return None, 0, None
+
+
+def families(min_n=5):
+    """Families with at least min_n filaments behind the across-layer tensile ratio and a stiffness figure."""
+    out = []
+    for fam, r in _table().items():
+        if fam.startswith("ALL-") or fam == "RESIN": continue
+        if int(float(r["layer_ratio_n"] or 0)) >= min_n and r["flex_mod_mpa"]: out.append(fam)
+    return out
+
+
+def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_mises", rho=None):
+    """Material dict for layer_fea.Model.
+
+    family  a row of mytechfun_families.csv: PLA, PETG, ABS, ASA, PC, NYLON, PETG-CF, NYLON-CF, ABS-GF ... (families()).
+    level   which layer-strength figures to use. 'median', 'p25' (weak quartile), 'p75': MyTechFun's across-layer
+            tensile ratio and layer-plane shear ratio at that quantile. 'tds': the datasheet's own Z tensile (ideal
+            coupons, the optimistic bound) with the P75 shear ratio. Xt and the moduli do not move with level.
+    anchor  where the absolute numbers (Xt, Ep, Ez, rho) come from. 'auto': the family's datasheet in TDS if there is
+            one, else 'mytechfun'. 'mytechfun': family medians (tensile bar load / 16 mm2, his flexural modulus).
+            A name in TDS, or your own dict with Xt, Ep and optionally Ez, Zt, rho, src (your filament's datasheet).
+    in_layer_shear  'von_mises' (Xt / sqrt 3) or 'measured' (MyTechFun's shear pin / tensile ratio, which reads higher).
+    """
+    family = family.upper(); t = _table()
+    if family not in t:
+        raise ValueError(f"no data for {family!r}; have {sorted(t)}. layerwise ships PETG only. Other materials come from "
+                         "MyTechFun's results table, a benefit for his Patreon supporters: get the workbook from "
+                         "https://www.patreon.com/mytechfun and run `layerwise materials import <workbook.xlsx>` "
+                         "(it stays on your machine), or pass your own figures as anchor={...} with level='tds'.")
+    if level not in ("median", "p25", "p75", "tds"): raise ValueError("level: median, p25, p75 or tds")
+    prov, warn = {}, []
+    fibre = _cls(family) != "ALL-PLAIN"
+
+    # --- absolute anchor ---
+    if anchor == "auto": anchor = DEFAULT_TDS.get(family, "mytechfun")
+    if isinstance(anchor, dict): a = dict(anchor); a.setdefault("src", "caller's own figures"); aname = "custom"
+    elif anchor == "mytechfun": a = None; aname = "mytechfun"
+    elif anchor in TDS:
+        a = TDS[anchor]; aname = anchor
+        if a["family"] != family: warn.append(f"anchor {anchor} is a {a['family']} datasheet, used for {family}")
+    else: raise ValueError(f"anchor: 'auto', 'mytechfun', a dict, or one of {sorted(TDS)}")
+    if level == "tds" and not (a and a.get("Zt")): raise ValueError(f"level='tds' needs a datasheet with a Z tensile figure; none for {family}")
+
+    if a:
+        Xt, Ep = float(a["Xt"]), float(a["Ep"]); prov["Xt"] = prov["Ep"] = a["src"]
+    else:
+        Xt, n, _ = _get(family, "tensile_mpa", pool=False); prov["Xt"] = f"{MYTECHFUN}: {family} median tensile bar load x g / 16 mm2 (4 x 4 mm section, mytechfun.com/pla/), n = {n}"
+        Ep, n, _ = _get(family, "flex_mod_mpa", pool=False); prov["Ep"] = f"{MYTECHFUN}: {family} median flexural modulus (from his 1.25 kg, 30 s bending deflection), n = {n}"
+        if Xt is None or Ep is None: raise ValueError(f"{family}: no tensile or stiffness aggregate")
+    if a and a.get("Ez"): Ez = float(a["Ez"]); prov["Ez"] = a["src"]
+    else:
+        r, why = EZ_RATIO["fibre" if fibre else "plain"]; Ez = r * Ep
+        prov["Ez"] = f"ASSUMED {r:.2f} x Ep, borrowed from {why}; MyTechFun does not measure stiffness across the layers"
+        warn.append("Ez is borrowed from another family's datasheet ratio")
+
+    # --- across-layer tensile ---
+    if level == "tds":
+        Zt = float(a["Zt"]); zr = Zt / Xt; prov["Zt"] = f"{a['src']}: Z tensile, ideal coupons (optimistic bound)"
+    else:
+        zr, n, src = _get(family, "layer_ratio", level)
+        if zr is None: raise ValueError(f"{family}: no across-layer tensile ratio at {level}")
+        Zt = zr * Xt; prov["Zt"] = f"{zr:.3f} x Xt. {MYTECHFUN}: {src} {level} of upright bar / flat bar break load, n = {n}"
+        if src != family: warn.append(f"across-layer tensile ratio taken from {src} (too few {family} tests for {level})")
+
+    # --- shear ---
+    sm, n_sm, src_sm = _get(family, "shear_tensile_ratio")
+    if in_layer_shear == "measured" and sm:
+        Sp = sm * Xt; prov["Sp"] = f"{sm:.3f} x Xt. {MYTECHFUN}: {src_sm} median of (flat shear pin load / 39.27 mm2) / (tensile bar load / 16 mm2), n = {n_sm}"
+    else:
+        Sp = VON_MISES * Xt; prov["Sp"] = "ASSUMED Xt / sqrt(3) (von Mises)" + (f"; MyTechFun's shear pin reads {sm:.3f} x Xt for {src_sm} (n = {n_sm}), so this is the lower of the two" if sm and sm > VON_MISES else "")
+    slevel = "p75" if level == "tds" else level
+    sr, n, src = _get(family, "shear_v_ratio", slevel)
+    if sr is None: raise ValueError(f"{family}: no layer-plane shear ratio at {slevel}")
+    S = sr * Sp; prov["S"] = f"{sr:.3f} x Sp. {MYTECHFUN}: {src} {slevel} of upright shear pin / flat shear pin break load, n = {n}"
+    if src != family: warn.append(f"layer-plane shear ratio taken from {src} (too few upright {family} shear tests)")
+    tr, n_t, src_t = _get(family, "torque_v_ratio", slevel)
+    prov["torque_layer_ratio"] = f"{MYTECHFUN}: {src_t} {slevel} of upright / flat max torque, n = {n_t}. A second reading of layer-plane shear; not used for S. Specimen size not confirmed, so ratio only"
+    if tr and abs(tr - sr) > 0.25: warn.append(f"the two layer-shear readings disagree (pin {sr:.2f}, torque {tr:.2f}); S uses the pin")
+
+    # --- density ---
+    if rho is not None: prov["rho"] = "caller"
+    elif a and a.get("rho"): rho = float(a["rho"]); prov["rho"] = a["src"]
+    elif family in DEFAULT_TDS: rho = TDS[DEFAULT_TDS[family]]["rho"]; prov["rho"] = TDS[DEFAULT_TDS[family]]["src"]
+    elif family in RHO: rho = RHO[family]; prov["rho"] = "s-clip/src/materials_bambu.py (Bambu figure)"
+    else: prov["rho"] = "none on file: pass rho= (g/mm3); mass is reported as nan until then"; warn.append("no density: mass will be nan")
+
+    # --- time and heat (information; the solver does not apply them) ---
+    c60, n, src = _get(family, "defl_60s_ratio_10kg")
+    creep60 = round(1 / c60, 3) if c60 else None
+    prov["creep_60s_factor"] = f"1 / {c60}. {MYTECHFUN}: {src} median of bending deflection at 60 s / at 1 s under 10 kg, n = {n}. Multiply Ep and Ez by it for a one-minute hold. Says nothing about days" if c60 else "no data"
+    prov["sustained_factor"] = "ASSUMED 1/3 of the static first-failure load for loads left on (rule of thumb). MyTechFun's creep-day readings rank families but their zero and geometry are not documented, so no factor is derived from them"
+    ht, n, src = _get(family, "deform_temp_c")
+    prov["heat_limit_C"] = f"{MYTECHFUN}: {src} median 'deform temp' (first movement of a loaded test piece as it is heated; his own test, not HDT), n = {n}" if ht else "no data"
+    if a and a.get("hdt_045"): prov["heat_limit_C"] += f". Datasheet HDT for comparison: {a['hdt_045']:g} C at 0.45 MPa, {a['hdt_18']:g} C at 1.8 MPa"
+    prov["nu"] = "ASSUMED 0.38"; prov["Gz_factor"] = "ASSUMED 0.85 of Ez / (2 (1 + nu))"
+    if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
+
+    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp,
+                sustained_factor=SUSTAINED, creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
+                family=family, level=level, anchor=aname, provenance=prov, warnings=warn)
+
+
+def describe(m):
+    """Plain-text table of a material dict: value and source per field."""
+    keys = ["Ep", "Ez", "nu", "Gz_factor", "Xt", "Zt", "S", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
+    out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}"]
+    for k in keys:
+        v = m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s}  {m['provenance'].get(k, '')}")
+    out += [f"  ! {w}" for w in m["warnings"]]
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    import sys
+    args = sys.argv[1:] or ["PETG"]
+    print(describe(material(*args)))

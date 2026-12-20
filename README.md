@@ -1,2 +1,55 @@
 # layerwise
-Skills for your AI to do engineering test simulations on your 3D printable models. 
+
+Skills for your AI to do engineering test simulations on your 3D printable models.
+
+Predicts how strong an FDM-printed part is **as printed**. Give it a mesh, how it is held, where the load goes and your
+slicer settings. It tells you the load at which the part first fails, whether it fails along the layers or between
+them, and which way up to print it.
+
+It is built to be used by an AI agent as a skill ([SKILL.md](SKILL.md)), so the agent can test its own design and
+improve it, not just draw one. It works fine by hand too.
+
+```
+pip install -e .
+python examples/l_bracket/make_stl.py
+layerwise run examples/l_bracket/case.json
+```
+
+```
+build x: 18.87 g, first failure 167.9 N (135.0-190.4), between layers, 8.9 N/g
+build y: 18.85 g, first failure 367.5 N (367.5-367.5), in-layer, 19.5 N/g
+build z: 18.87 g, first failure 255.3 N (187.2-284.8), between layers, 13.5 N/g
+```
+
+Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
+leg. That takes about 80 seconds on two cores.
+
+## What it models
+
+- **The print, not the CAD.** For the orientation you choose it works out which plastic is perimeter wall, top or
+  bottom skin, and sparse infill, and weighs the part.
+- **Layers.** A print is weaker between layers than along them. For PETG the layer joint keeps about 48% of the
+  tensile strength and about 81% of the shear strength (medians of MyTechFun's tests).
+- **Supports that behave.** Screws hold; a wall can push but not pull.
+- **Buckling**, for thin struts.
+
+## How it is checked
+
+- Buckling agrees with Euler's column formula within 3 to 12%, depending on grid size.
+- Predicted mass was within 0 to 4 g of the designers' slicers on seven published brackets.
+- A bar pulled along and across its layers fails at the two input strengths.
+- Nothing has been checked against a broken part yet. That comes next and will be published here.
+
+## Limits
+
+Linear, static, small deflections. No fatigue, impact or heat. A coarse grid moves the answer: the example gives
+368 N at 1.5 mm and 334 N at 1 mm. Treat results as predictions for comparing designs, never as a load rating.
+
+## Material data
+
+PETG ships with the tool. Its layer figures come from Igor at [MyTechFun](https://www.mytechfun.com), who tests a great deal
+of filament. His full results table is for his [Patreon](https://www.patreon.com/mytechfun) supporters. If
+you have it, `layerwise materials import <workbook.xlsx>` unlocks the other filaments on your machine. The absolute
+PETG numbers are from Bambu Lab's PETG Basic datasheet.
+
+MIT licence.

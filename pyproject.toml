@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layerwise"
+version = "0.1.0"
+description = "Predict the strength of FDM-printed parts as printed: layer direction, walls, infill, buckling."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "pyamg", "trimesh", "manifold3d", "matplotlib"]
+
+[project.optional-dependencies]
+unlock = ["pandas", "openpyxl"]
+test = ["pytest"]
+
+[project.scripts]
+layerwise = "layerwise.cli:main"
+
+[tool.setuptools.package-data]
+layerwise = ["data/*.csv"]
