@@ -35,6 +35,12 @@ TDS = {
                             src="Bambu PLA Basic TDS V2.0 (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf)"),
     "Bambu PETG-CF": dict(family="PETG-CF", Ep=2890.0, Ez=1680.0, Xt=59.0, Zt=38.0, rho=1.25e-3, hdt_045=74.0, hdt_18=68.0,
                           src="Bambu PETG-CF TDS V2.0 (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PETG-CF_Technical_Data_Sheet.pdf)"),
+    "Bambu PLA-CF": dict(family="PLA-CF", Ep=3700.0, Ez=2260.0, Xt=38.0, Zt=26.0, rho=1.22e-3, hdt_045=55.0, hdt_18=54.0,
+                         src="Bambu PLA-CF TDS V2.0 (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA-CF_Technical_Data_Sheet.pdf)"),
+    "Bambu ABS": dict(family="ABS", Ep=1880.0, Ez=1590.0, Xt=41.0, Zt=32.0, rho=1.05e-3, hdt_045=87.0, hdt_18=84.0,
+                      src="Bambu ABS TDS V2.0 (additive-x.com/shop/mpattachments/file/viewonline/id/566/product_id/2315)"),
+    "Bambu ASA": dict(family="ASA", Ep=1920.0, Ez=1650.0, Xt=37.0, Zt=31.0, rho=1.05e-3, hdt_045=100.0, hdt_18=92.0,
+                      src="Bambu ASA TDS V3.0 (polyalkemi.no/wp-content/uploads/2024/01/Bambu_ASA_Technical_Data_Sheet.pdf)"),
 }
 DEFAULT_TDS = {t["family"]: name for name, t in TDS.items()}
 
