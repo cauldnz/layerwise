@@ -80,6 +80,35 @@ def families(min_n=5):
     return out
 
 
+def _datasheet(family, level, rho):
+    """A family with no measured layer figures on this machine, built from its maker's datasheet. The sheet's Z tensile is
+    for ideal coupons, and real prints fall short of it, so median, p25 and p75 take the sheet's figure times the
+    shortfall PETG shows against its own sheet (MyTechFun's PETG ratio over the PETG sheet's). The layer-plane shear
+    ratio is PETG's too. Both are assumptions, there so that a datasheet run is not flattered next to a measured one."""
+    a = TDS[DEFAULT_TDS[family]]; p = TDS[DEFAULT_TDS["PETG"]]; fibre = _cls(family) != "ALL-PLAIN"; src = a["src"]; warn = []
+    Xt, Ep, Ez = float(a["Xt"]), float(a["Ep"]), float(a["Ez"]); prov = dict(Xt=src, Ep=src, Ez=src)
+    if level == "tds": Zt = float(a["Zt"]); prov["Zt"] = f"{src}: Z tensile, ideal coupons (optimistic bound)"
+    else:
+        zr, n, _ = _get("PETG", "layer_ratio", level); k = zr / (p["Zt"] / p["Xt"]); Zt = k * float(a["Zt"])
+        prov["Zt"] = f"ASSUMED {k:.2f} x the datasheet Z tensile ({a['Zt']:g} MPa, {src}). {k:.2f} is how far PETG prints fall short of PETG's own sheet at {level} ({MYTECHFUN}: PETG ratio {zr:.3f}, n = {n}, against {p['Zt']:g} / {p['Xt']:g}). Not measured for {family}"
+    Sp = VON_MISES * Xt; slevel = "p75" if level == "tds" else level; sr, n, _ = _get("PETG", "shear_v_ratio", slevel); S = sr * Sp
+    prov["Sp"] = "ASSUMED Xt / sqrt(3) (von Mises)"; prov["S"] = f"ASSUMED {sr:.3f} x Sp, PETG's {slevel} upright / flat shear pin ratio ({MYTECHFUN}, n = {n}). Not measured for {family}"
+    if rho is None: rho = float(a["rho"]); prov["rho"] = src
+    else: prov["rho"] = "caller"
+    prov["creep_60s_factor"] = prov["torque_layer_ratio"] = "no data"; prov["heat_limit_C"] = f"no data. Datasheet HDT: {a['hdt_045']:g} C at 0.45 MPa, {a['hdt_18']:g} C at 1.8 MPa" if a.get("hdt_045") else "no data"
+    prov["sustained_factor"] = "ASSUMED 1/3 of the static first-failure load for loads left on (rule of thumb)"
+    for k_, z in (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S")): prov[k_] = f"ASSUMED = {z}: a bead is taken to bond to its neighbour in the layer no better than to the layer below. Not measured"
+    prov["nu"] = "ASSUMED 0.38"; prov["Gz_factor"] = "ASSUMED 0.85 of Ez / (2 (1 + nu))"
+    warn.append(f"datasheet figures only: the layer strengths are the {DEFAULT_TDS[family]} sheet's, marked down by PETG's measured shortfall. Measured layer adhesion for {family} is in MyTechFun's table, "
+                "for his Patreon supporters (patreon.com/mytechfun); then `layerwise materials import <workbook.xlsx>`")
+    if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
+    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S, sustained_factor=SUSTAINED, creep_60s_factor=None, heat_limit_C=None, torque_layer_ratio=None,
+                family=family, level=level, anchor=DEFAULT_TDS[family], source=f"datasheet ({DEFAULT_TDS[family]})", provenance=prov, warnings=warn)
+
+def available():
+    """Families that work here: those with measured layer figures (the shipped PETG row, or an imported table), then those on datasheet figures."""
+    t = [f for f in _table() if not f.startswith("ALL-") and f != "RESIN"]; return sorted(t), sorted(f for f in DEFAULT_TDS if f not in t and TDS[DEFAULT_TDS[f]].get("Zt"))
+
 def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_mises", rho=None):
     """Material dict for layer_fea.Model.
 
@@ -93,8 +122,10 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     in_layer_shear  'von_mises' (Xt / sqrt 3) or 'measured' (MyTechFun's shear pin / tensile ratio, which reads higher).
     """
     family = family.upper(); t = _table()
+    if level not in ("median", "p25", "p75", "tds"): raise ValueError("level: median, p25, p75 or tds")
+    if family not in t and family in available()[1] and anchor in ("auto", DEFAULT_TDS[family]): return _datasheet(family, level, rho)
     if family not in t:
-        raise ValueError(f"no data for {family!r}; have {sorted(t)}. layerwise ships PETG only. Other materials come from "
+        raise ValueError(f"no data for {family!r}; measured: {available()[0]}, on datasheet figures: {available()[1]}. Other materials come from "
                          "MyTechFun's results table, a benefit for his Patreon supporters: get the workbook from "
                          "https://www.patreon.com/mytechfun and run `layerwise materials import <workbook.xlsx>` "
                          "(it stays on your machine), or pass your own figures as anchor={...} with level='tds'.")
@@ -169,13 +200,13 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
 
     return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S,
                 sustained_factor=SUSTAINED, creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
-                family=family, level=level, anchor=aname, provenance=prov, warnings=warn)
+                family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
 
 
 def describe(m):
     """Plain-text table of a material dict: value and source per field."""
     keys = ["Ep", "Ez", "Ey", "nu", "Gz_factor", "Xt", "Zt", "S", "Yt", "Sy", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
-    out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}"]
+    out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}, source: {m.get('source', 'custom')}"]
     for k in keys:
         v = m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s}  {m['provenance'].get(k, '')}")
     out += [f"  ! {w}" for w in m["warnings"]]

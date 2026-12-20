@@ -164,6 +164,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     if case.get("buckling") or ne > 150000: log("  " + "; ".join(x for x in ("buckling adds several times that" if case.get("buckling") else "", "consider a larger h" if ne > 150000 else "") if x))
     material = fea.resolve_material; kind = lambda m: m.get("family", "isotropic" if m.get("isotropic") else "custom")
     mat = material(case.get("material", "PETG")); cp = case.get("print", {})
+    if str(mat.get("source", "")).startswith("datasheet"): log(f"material {mat['family']}: {mat['warnings'][0]}")
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
@@ -242,7 +243,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed
         ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt); dirn = total / max(P, 1e-12)
         printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
-        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced or psl else "grid", applied_load_N=round(P, 2),
+        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced or psl else "grid", material_source=mat.get("source", "the case's own figures"), applied_load_N=round(P, 2),
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         lab = np.asarray(M.solid).astype(int); bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
         res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"

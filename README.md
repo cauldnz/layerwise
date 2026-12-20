@@ -74,7 +74,10 @@ designs at one grid size. Treat results as predictions for comparing designs, ne
 
 PETG ships with the tool. Its layer figures come from Igor at [MyTechFun](https://www.mytechfun.com), who tests a great deal
 of filament. His full results table is for his [Patreon](https://www.patreon.com/mytechfun) supporters. If
-you have it, `layerwise materials import <workbook.xlsx>` unlocks the other filaments on your machine. The absolute
-PETG numbers are from Bambu Lab's PETG Basic datasheet.
+you have it, `layerwise materials import <workbook.xlsx>` brings in measured layer figures for the other filaments on
+your machine. The absolute PETG numbers are from Bambu Lab's PETG Basic datasheet.
+
+PLA and PETG-CF also work without the table, on Bambu Lab's datasheets, with the across-layer strength marked down by
+as much as PETG prints fall short of PETG's own sheet. That is an assumption, stated wherever the numbers appear.
 
 MIT licence.
