@@ -1,0 +1,14 @@
+[package]
+name = "layerwise-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Multigrid solver for layerwise voxel models"
+
+[dependencies]
+rayon = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
