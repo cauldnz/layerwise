@@ -18,5 +18,8 @@ test = ["pytest"]
 [project.scripts]
 layerwise = "layerwise.cli:main"
 
+[tool.setuptools]
+packages = ["layerwise"]
+
 [tool.setuptools.package-data]
 layerwise = ["data/*.csv"]
