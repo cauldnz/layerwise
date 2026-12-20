@@ -536,6 +536,7 @@ fn main() {
     // while the contact patch is still moving, solve loosely; once it settles, solve to the asked tolerance and check again
     let loose = env("LAYERWISE_LOOSE", 1e-4).max(p.tol); let mut tight = passes == 1;
     let mut kept: Option<(Vec<Level>, Dense)> = None;
+    let mut seen = std::collections::HashSet::new();
     for pass in 0..passes {
         let tol = if tight { p.tol } else { loose };
         let ts = Instant::now();
@@ -591,6 +592,9 @@ fn main() {
         if settled { tight = true; continue; }
         for q in release { act[q] = false; } for q in add { act[q] = true; }
         for i in open { closed[i] = false; } for i in shut { closed[i] = true; }
+        // the same bearing set a second time means the loop is going round in circles (a part the load pulls off its only support): stop, and the caller reports it
+        let mut hsh = std::collections::hash_map::DefaultHasher::new(); { use std::hash::Hash; for &q in &cand { act[q].hash(&mut hsh); } closed.hash(&mut hsh); }
+        if changes > 0 && !seen.insert(std::hash::Hasher::finish(&hsh)) { break; }      // (no change at all is the multipliers still catching up, not a circle)
     }
 
     // buckling about this state: largest mu of -Kg x = mu K x, load factor 1 / mu

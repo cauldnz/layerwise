@@ -204,7 +204,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         last = (getattr(M, "core_info", None) or {}).get("passes", [{}])[-1].get("residual", 0.0)
         ps = (getattr(M, "core_info", None) or {}).get("passes", [{}]); moving = len(ps) > 1 and ps[-1]["release"] + ps[-1]["add"] > max(1, ps[-1]["held"] // 50)   # the contact patch never stopped changing
         off = max(abs(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + total[k])) for k in range(3)) if not moved else 0.0                         # supports must carry exactly the load
-        if not np.isfinite(u).all() or not last <= 1e-3 or moving or off > 0.02 * max(float(np.linalg.norm(total)), 1e-12):
+        if not np.isfinite(u).all() or not last <= 1e-3 or moving or getattr(M, "unsettled", False) or off > 0.02 * max(float(np.linalg.norm(total)), 1e-12):
             raise RuntimeError(f"build {b}: the solve did not settle (residual {last:.1e}, {off:.3g} N of the load not carried by the supports), so there is no result. The part can still move freely somewhere: "
                                "a support that holds only some axes, a push-only support the load pulls away from, or a part held on a single line. Check the supports.")
         r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []

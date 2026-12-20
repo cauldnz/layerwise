@@ -261,6 +261,7 @@ class Model:
         nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd); K = self._Ks(); F0 = F; ub = np.zeros(nd)
         if ubar is not None: ub[fixed] = ubar[fixed]; F = F - self.K @ ub                     # solve for the rest, then put ub back
         if contact is not None: cd, sg, start = contact; act[start] = True; sgn = np.zeros(nd); sgn[cd] = sg          # per dof: several planes, each pushing its own way
+        seen = set(); self.unsettled = False
         for it in range(40):
             held = act.copy(); held[fixed] = True; free = np.nonzero(~held)[0]
             Kff = K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, B=self._rigid_modes()[free], max_coarse=500, coarse_solver="splu")
@@ -271,7 +272,9 @@ class Model:
             release = act & (R * sgn < 0); add = np.zeros(nd, bool); add[cd] = (u[cd] * sgn[cd] < -1e-7); add &= ~act
             self.log(f"    contact it {it}: {act.sum()} held, release {release.sum()}, add {add.sum()}, cg {len(res)} its, {time.time() - t0:.0f}s")
             if release.sum() + add.sum() <= max(1, 0.02 * act.sum()): break
-            act = (act & ~release) | add
+            act = (act & ~release) | add; key = act[cd].tobytes()
+            if key in seen or it == 39: self.unsettled = True; break                 # the same bearing set again: going round in circles
+            seen.add(key)
         u = u + ub; self.u = u; self.act = act; self.R = self.K @ u - F0; self.held = held
         if modal: self.modal(*modal)
         return u
