@@ -23,7 +23,8 @@ build z: 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
 leg. That takes about a minute. `layerwise inspect` shows a mesh's bounds and screw holes before you
-write a case, and Bambu/Orca 3MF files load directly with their slicer settings.
+write a case, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
+real CC BY models to try it on.
 
 ## What it models
 
