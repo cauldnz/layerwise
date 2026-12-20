@@ -319,3 +319,37 @@ arm's root. Counting crossings along a ray read the overlap as outside, so the r
 171.8 cm3 against 192.5 cm3 for the union of the two bodies. Each body is now filled on its own and the results
 joined (190.7 cm3). The example moved from 997, 950, 574 N to 1559, 1580, 812 N. No other example has overlapping
 bodies.
+
+## Supports, print time and sliced assemblies (20 December 2026)
+
+**The grid's supports flag against the slicer.** Nine examples, each sliced in three orientations by Bambu Studio 2.9
+with supports left to its own overhang check. "Slicer says yes" is supports weighing 5% of the part or more; "grid
+says yes" is 5 mm2 of unsupported overhang or more on the voxel grid. The two agreed in all 27. Some of the rows:
+
+| Part, orientation | Supports the slicer added | Grid overhang | Both say |
+|---|---|---|---|
+| L-bracket, on its side | 0.42 g (2%) | 0 mm2 | no |
+| L-bracket, either other way | 18.5 to 19.1 g (120%) | 1558 mm2 | yes |
+| Tyre lever, flat | 0.01 g | 2 mm2 | no |
+| Cable clip, as printed | 0.00 g | 1 mm2 | no |
+| Cable clip, either other way | 0.10 and 0.27 g (36%, 96%) | 9 and 30 mm2 | yes |
+| Shelf bracket, as sliced | 4.6 g (8%) | 529 mm2 | yes |
+| Riser, as sliced | 4.9 g (11%) | 2090 mm2 | yes |
+
+So the flag that looked too eager on the riser and the shelf bracket was right by the slicer's lights: Bambu Studio's
+default rule wants supports there too. A designer who prints those without supports is accepting a rougher underside.
+
+**A part the slicer turned.** Left to arrange the plate, Bambu Studio turns some parts about z (the carabiner by 90
+degrees, the strut bracket's diagonal strut by 45), and the G-code no longer lined up with the mesh. The carabiner
+case failed outright when sliced; the strut came back with its walls in the wrong cells. The part is now put on the
+middle of the bed and the slicer told not to arrange or orient it. The L-bracket and both hooks tested earlier were
+not turned, and their sliced figures are unchanged.
+
+**An assembly, sliced** (issue #44). The strut bracket, each part sliced on its own and read back onto the common grid:
+
+| | estimate | sliced |
+|---|---|---|
+| Bracket / strut mass, g | 19.5 / 3.65 | 17.88 / 3.32, each equal to its G-code header less supports |
+| First failure, N | 438 | 436 |
+| Sag at 100 N, mm | 3.70 | 3.72 |
+| Shell cells agreeing with the estimate | | 99% bracket, 91% strut |

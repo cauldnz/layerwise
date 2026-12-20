@@ -21,12 +21,13 @@ struct Seg { a: [f64; 2], b: [f64; 2], z: f64, lh: f64, kind: u8, vol: f64 }
 pub fn run(path: &str, h: f64, out: &str) {
     let text = std::fs::read_to_string(path).expect("cannot read G-code");
     let (mut x, mut y, mut z, mut lh, mut e_abs, mut last_e) = (0f64, 0f64, 0f64, 0.2f64, false, 0f64);
-    let mut kind = 0u8; let mut dia = 1.75f64; let mut segs: Vec<Seg> = Vec::new(); let mut skipped = 0f64; let layers;
+    let mut kind = 0u8; let mut tag = 0usize; let mut extra = [0f64; 4]; let mut dia = 1.75f64; let mut segs: Vec<Seg> = Vec::new(); let mut skipped = 0f64; let layers;
     for line in text.lines() {
         let l = line.trim();
         if let Some(c) = l.strip_prefix(';') {
             let c = c.trim();
-            if let Some(v) = c.strip_prefix("FEATURE:").or_else(|| c.strip_prefix("TYPE:")) { kind = kind_of(v); }
+            if let Some(v) = c.strip_prefix("FEATURE:").or_else(|| c.strip_prefix("TYPE:")) { kind = kind_of(v); let n = v.to_ascii_lowercase();
+                tag = if n.contains("support") { 1 } else if n.contains("overhang") { 2 } else if n.contains("bridge") { 3 } else { 0 }; }   // counted on the side: supports made, and plastic laid over air
             else if let Some(v) = c.strip_prefix("Z_HEIGHT:") { if let Ok(v) = v.trim().parse() { z = v; } }
             else if let Some(v) = c.strip_prefix("LAYER_HEIGHT:").or_else(|| c.strip_prefix("HEIGHT:")) { if let Ok(v) = v.trim().parse() { lh = v; } }
             else if c.starts_with("filament_diameter") { if let Some(v) = c.split(|ch| ch == '=' || ch == ':').nth(1).and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse().ok()) { dia = v; } }
@@ -41,7 +42,8 @@ pub fn run(path: &str, h: f64, out: &str) {
             match c { "X" => nx = v, "Y" => ny = v, "Z" => z = v, "E" => { e = if e_abs { let d = v - last_e; last_e = v; d } else { v }; has_e = true; } _ => {} } }
         if has_e && e > 0.0 && (nx != x || ny != y) {
             let vol = e * std::f64::consts::PI * dia * dia / 4.0;
-            if kind > 0 { segs.push(Seg { a: [x, y], b: [nx, ny], z, lh, kind, vol }); } else { skipped += vol; }
+            extra[tag] += vol;
+            if kind > 0 { segs.push(Seg { a: [x, y], b: [nx, ny], z, lh, kind, vol }); } else if tag != 1 { skipped += vol; }
         }
         x = nx; y = ny;
     }
@@ -63,6 +65,6 @@ pub fn run(path: &str, h: f64, out: &str) {
     let mut o = std::fs::File::create(out).expect("cannot write the grid file"); o.write_all(b"LWG1").unwrap();
     for d in 0..3 { o.write_all(&(n[d] as u32).to_le_bytes()).unwrap(); } for d in 0..3 { o.write_all(&lo[d].to_le_bytes()).unwrap(); } o.write_all(&h.to_le_bytes()).unwrap();
     let bytes: Vec<u8> = f.iter().flat_map(|v| v.to_le_bytes()).collect(); o.write_all(&bytes).unwrap();
-    println!("{{\"n\": [{}, {}, {}], \"lo\": [{:.4}, {:.4}, {:.4}], \"layers\": {}, \"moves\": {}, \"wall_mm3\": {:.1}, \"skin_mm3\": {:.1}, \"infill_mm3\": {:.1}, \"left_out_mm3\": {:.1}}}",
-        n[0], n[1], n[2], lo[0], lo[1], lo[2], layers, segs.len(), tot[1], tot[2], tot[3], skipped);
+    println!("{{\"n\": [{}, {}, {}], \"lo\": [{:.4}, {:.4}, {:.4}], \"layers\": {}, \"moves\": {}, \"wall_mm3\": {:.1}, \"skin_mm3\": {:.1}, \"infill_mm3\": {:.1}, \"left_out_mm3\": {:.1}, \"support_mm3\": {:.1}, \"overhang_wall_mm3\": {:.1}, \"bridge_mm3\": {:.1}}}",
+        n[0], n[1], n[2], lo[0], lo[1], lo[2], layers, segs.len(), tot[1], tot[2], tot[3], skipped, extra[1], extra[2], extra[3]);
 }

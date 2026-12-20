@@ -106,7 +106,7 @@ def test_gcode_volume_lands_on_the_grid(tmp_path):
         lines += [f"; Z_HEIGHT: {0.2 * (k + 1):.1f}", "; LAYER_HEIGHT: 0.2", "; FEATURE: Outer wall", "G1 X10 Y10", "G1 X30 Y10 E1", "G1 X30 Y30 E1", "G1 X10 Y30 E1", "G1 X10 Y10 E1",
                   "; FEATURE: Sparse infill", "G1 X12 Y12", "G1 X28 Y28 E0.5", "; FEATURE: Support", "G1 X50 Y50", "G1 X60 Y50 E1"]
     p = tmp_path / "t.gcode"; p.write_text("\n".join(lines)); g = gcode.read(str(p), 1.0); a = math.pi * 1.75 ** 2 / 4
-    assert g["wall"].sum() == pytest.approx(20 * a, rel=1e-5) and g["infill"].sum() == pytest.approx(2.5 * a, rel=1e-5) and g["info"]["left_out_mm3"] == pytest.approx(5 * a, abs=0.06) and g["n"][0] <= 22
+    assert g["wall"].sum() == pytest.approx(20 * a, rel=1e-5) and g["infill"].sum() == pytest.approx(2.5 * a, rel=1e-5) and g["info"]["support_mm3"] == pytest.approx(5 * a, abs=0.06) and g["info"]["left_out_mm3"] == 0 and g["n"][0] <= 22
 
 def test_turning_a_build_axis_up_and_back():
     from layerwise import slicer
@@ -150,7 +150,29 @@ def test_slicing_in_the_tool_end_to_end():
     here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y", slice=True)
     r = C.run(cs, here, log=lambda *a: None)[0]; head = open(r["gcode"]["file"]).read(4000); grams = [float(l.split(":")[-1]) for l in head.splitlines() if "total filament weight" in l]
     assert r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.5) and r["reactions_N"]["wall screw"][2] == pytest.approx(100, abs=0.5) and 12 < r["mass_g"] < 21
-    if grams: assert r["mass_g"] == pytest.approx(grams[0], abs=0.05)
+    if grams: assert r["mass_g"] + r["support_mass_g"] == pytest.approx(grams[0], abs=0.05)             # the slicer's total is the part plus the supports it chose to add
+    assert r["mass_source"] == "gcode" and r["needs_supports_from"] == "slicer" and not r["needs_supports"] and (r["print_time_min"] is None or r["print_time_min"] > 5)   # on its side the L-bracket prints clean
+
+def test_the_slicer_is_told_to_leave_the_part_where_it_is(tmp_path, monkeypatch):
+    """Left to arrange the plate, Bambu Studio turns a diagonal part about z, and the G-code no longer lines up with the mesh."""
+    import trimesh
+    from layerwise import slicer
+    body = 'echo "$@" > "%s/args"; for a; do [ "$p" = --outputdir ] && d=$a; p=$a; done; echo "; fake" > "$d/plate_1.gcode"' % tmp_path
+    _fake_slicer(tmp_path, monkeypatch, body); box = trimesh.creation.box([40, 10, 6]); box.apply_translation([500, -300, 77]); p = slicer.gcode(box, "z", dict(fea.PRINT), cache=str(tmp_path / "cache"))
+    args = (tmp_path / "args").read_text().split(); assert args[args.index("--arrange") + 1] == "0" and args[args.index("--orient") + 1] == "0"
+    m = trimesh.load(os.path.join(os.path.dirname(p), "part.stl")); assert m.bounds[0] == pytest.approx([108, 123, 0], abs=1e-3) and m.bounds[1] == pytest.approx([148, 133, 6], abs=1e-3)   # centred on a 256 mm bed, sitting on it
+    assert json.load(open(os.path.join(os.path.dirname(p), "process.json")))["enable_support"] == "1"
+
+def test_an_assembly_is_sliced_part_by_part():
+    from layerwise import case as C, slicer
+    if fea.core_path() is None or slicer.find() is None: pytest.skip("needs the Rust core and a slicer (LAYERWISE_SLICER, or bambu-studio / orca-slicer / prusa-slicer on PATH)")
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "strut_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); est = C.run(cs, here, log=lambda *a: None)[0]
+    cs["slice"] = True; r = C.run(cs, here, log=lambda *a: None)[0]; g = r["gcode"]["parts"]
+    for name in ("bracket", "strut"):                                         # each part weighs what its own G-code says, less the supports
+        head = open(g[name]["file"]).read(4000); grams = [float(l.split(":")[-1]) for l in head.splitlines() if "total filament weight" in l]
+        if grams: assert r["parts"][name]["mass_g"] + g[name]["support_mm3"] * 1.25e-3 == pytest.approx(grams[0], abs=0.06)
+    assert r["mass_g"] == pytest.approx(sum(q["mass_g"] for q in r["parts"].values()), abs=0.02) and r["mass_source"] == "gcode"
+    assert r["first_failure_N"] == pytest.approx(est["first_failure_N"], rel=0.1) and r["sag_mm"] == pytest.approx(est["sag_mm"], rel=0.1)       # the strut lies diagonally: turned by the slicer, it came out 23% off
 
 SOFT = dict(Ep=120.0, Ez=90.0, nu=0.45, Gz_factor=0.85, Xt=30.0, Zt=18.0, S=14.0, rho=1.2e-3)        # made-up soft material, to tell two parts apart
 
@@ -581,3 +603,16 @@ def test_overlapping_bodies_and_cavities_voxelise_right():
     assert voxelise(m, 2.0)[0].sum() == 30 * 10 * 10 // 8
     outer = trimesh.creation.box([20, 20, 20]); inner = trimesh.creation.box([8, 8, 8]); inner.invert(); m = trimesh.util.concatenate([outer, inner]); m.apply_translation(-m.bounds[0])
     assert voxelise(m, 2.0)[0].sum() == (20 ** 3 - 8 ** 3) // 8                                    # a shell facing inwards is still a cavity
+
+# ---- what the slicer says: print time, supports
+
+@needs_core
+def test_gcode_reports_supports_overhangs_and_time(tmp_path):
+    from layerwise import gcode
+    lines = ["; estimated printing time (normal mode) = 1h 30m 30s", "M83", "; FEATURE: Outer wall", "; Z_HEIGHT: 0.2", "G1 Z0.2", "G1 X0 Y0", "G1 X10 Y0 E0.5", "; FEATURE: Support", "G1 X10 Y10 E0.25",
+             "; FEATURE: Overhang wall", "G1 X0 Y10 E0.5", "; FEATURE: Bridge", "G1 X0 Y0 E0.5"]
+    p = tmp_path / "s.gcode"; p.write_text("\n".join(lines)); i = gcode.read(str(p), 1.0)["info"]; a = math.pi * 1.75 ** 2 / 4
+    assert i["print_time_min"] == 90.5 and i["support_mm3"] == pytest.approx(0.25 * a, abs=0.06) and i["overhang_wall_mm3"] == pytest.approx(0.5 * a, abs=0.06) and i["bridge_mm3"] == pytest.approx(0.5 * a, abs=0.06)
+    assert i["left_out_mm3"] == 0 and i["wall_mm3"] == pytest.approx(1.0 * a, abs=0.06)                                           # the support is counted on its own, not as part of the print
+    (tmp_path / "none.gcode").write_text("G1 X1\n"); q = tmp_path / "prusa.gcode"; q.write_text("G1 X1\n" * 50 + "; estimated printing time (normal mode) = 2d 1h 2m 3s\n"); assert gcode.print_time_min(str(q)) == pytest.approx(2 * 1440 + 62.05, abs=0.06)
+    assert gcode.print_time_min(str(tmp_path / "s.gcode")) == 90.5 and gcode.print_time_min(str(q.parent / "none.gcode")) is None

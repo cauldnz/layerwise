@@ -54,8 +54,8 @@ def main(argv=None):
             for r, r2 in zip(res, C.run(case, base, log=lambda *x: None, cache=cache, shift=0.25)): r["grid_shift"] = {k: v for k, v in X.spread(r, r2).items() if k != "h_mm"}
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in [] if a.no_summary else res:
-        s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{' (NEEDS SUPPORTS: ' + format(r['overhang_area_mm2'], 'g') + ' mm2 of overhang)' if r.get('needs_supports') else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
-                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
+        s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{' (NEEDS SUPPORTS: ' + (format(r['support_mass_g'], 'g') + ' g of them' if r.get('needs_supports_from') == 'slicer' else format(r['overhang_area_mm2'], 'g') + ' mm2 of overhang') + ')' if r.get('needs_supports') else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
+                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + (f", prints in {r['print_time_min']:.0f} min" if r.get("print_time_min") else "") + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
         if "warning" in r.get("excluded_peak", {}): print("  WARNING: " + r["excluded_peak"]["warning"])
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0

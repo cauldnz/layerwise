@@ -174,9 +174,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   G-code in place of the wall and infill estimate, so the test is of the real print. Prefer it whenever a slicer is
   there. It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
   coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer` or `prusa-slicer` on PATH; with
-  none it logs `not slicing` and uses the estimate. Sliced without supports, skirt or brim. Other slicer settings go
-  in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`. G-code is kept in `cache` inside the results
-  folder (or `$LAYERWISE_CACHE`), so a repeat run does not slice again. Needs the Rust core; one mesh only, not `parts`.
+  none it logs `not slicing` and uses the estimate. Sliced without skirt or brim, and with the slicer free to add
+  supports where its own overhang check wants them: the part is still simulated on its own, and what the slicer added
+  is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`;
+  `{"enable_support": "0"}` turns supports off. G-code is kept in `cache` inside the results
+  folder (or `$LAYERWISE_CACHE`), so a repeat run does not slice again. Needs the Rust core. With `parts`, each
+  printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and
+  parts that are not printed are left alone.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
   then moves about a third as much with grid size. Needs the Rust core.
@@ -189,10 +193,15 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 
 `results.json` is a list with one entry per build orientation. Each entry has:
 
-- `needs_supports` and `overhang_area_mm2`: whether this orientation has plastic hanging in the air, read off the
+- `print_time_min` and `support_mass_g` (sliced runs only): the slicer's own print time and the plastic it put into
+  supports. The time is for the slicer's default speeds, not a particular printer's, so use it to compare
+  orientations and designs. `compare` lists both.
+- `needs_supports`: with `slice`, true when the slicer's supports weigh 5% of the part or more
+  (`needs_supports_from: slicer`). Without it, from `overhang_area_mm2`, read off the
   grid: anything with nothing under it within 45 degrees, less spans up to `bridge_mm` (default 10) that have
   plastic at both ends. 5 mm2 or more sets the flag. The part is always simulated without supports. It is a flag,
-  not a support plan, and it cannot see an overhang smaller than a grid cell.
+  not a support plan, and it cannot see an overhang smaller than a grid cell. On nine example parts in three
+  orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
 - `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). Without
   `slice`, a change to one of these may not show; `compare` warns when two runs differ in one.
 - `solve_s`: how long this orientation took.

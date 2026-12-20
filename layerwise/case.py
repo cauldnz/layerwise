@@ -116,6 +116,24 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
     return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
+def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
+    """An assembly, sliced: each printed part goes through the slicer on its own, lying on its own bed with its own build
+    axis and print settings, and what the slicer made is read back onto the assembly's grid at the part's place.
+    Parts in `skip` (fixtures, solids that are not printed) are left alone. Returns the shell grid and, per part, None or
+    dict(infill, mass_g, gcode)."""
+    shell = np.zeros(labels.shape, bool); out = [None] * len(meshes)
+    for i, (mesh, q) in enumerate(zip(meshes, parts)):
+        idx = np.argwhere(labels == i + 1)
+        if i in skip or not len(idx): shell[tuple(idx.T)] = True; continue
+        b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or 0.00124; path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra)
+        g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
+        glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
+        k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
+        shell[tuple(idx.T)] = sh[k]; core = ~sh[k]; f = float(fill[k][core].mean()) if core.any() else 1.0
+        out[i] = dict(infill=round(f, 3), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
+        log(f"  {names[i]}, built along {b}, G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {out[i]['mass_g']:.2f} g")
+    return shell, out
+
 def placement(M, m, extra):
     """Where a support or load landed, in words an agent can check without the picture: how many nodes, their centre and
     extent, the area they stand for, and which faces of the part's bounding box they lie on."""
@@ -151,18 +169,26 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = cache or os.environ.get("LAYERWISE_CACHE") or os.path.join(base, "results", "cache")
     if dry_run: want = None; builds = builds[:1]
     if "gcode" in case and not dry_run: builds = ["z"]
-    elif want and ("parts" in case or not fea.core_path() or not slicer.find()):
-        log("not slicing (" + ("several parts" if "parts" in case else "needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
+    elif want and (not fea.core_path() or not slicer.find()):
+        log("not slicing (" + ("needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
         solid, lo, pr = est; sliced = None; tb = time.time()
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
-        elif want: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
+        elif want and not own: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
             log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
         parts = [dict(build=AX[q.get("build_axis", b)], mat=material(q.get("material", mat)), pr=print_settings(q["print"], pr) if "print" in q else pr) for q in own] or None
-        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
-                      parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
+        psl = None
+        if want and own:                                                     # an assembly: each printed part sliced on its own
+            idle = [i for i, q in enumerate(own) if q.get("fixture", bool(parts[i]["mat"].get("isotropic"))) or parts[i]["mat"].get("isotropic")]
+            pshell, psl = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names)
+            for q, s in zip(parts, psl):
+                if s: q["pr"] = dict(q["pr"], infill=s["infill"], infill_E=round(min(1.0, 0.5 * s["infill"] + 1.6 * s["infill"] ** 2), 3))
+        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=pshell if psl else sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
+                      parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {})
+        if psl: M.part_mass = [s["mass_g"] if s else g for s, g in zip(psl, M.part_mass)]; M.mass = sum(M.part_mass)   # the sliced parts weigh what the slicer laid down
+        M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
@@ -215,11 +241,18 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed
         ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt); dirn = total / max(P, 1e-12)
         printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
-        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced else "grid", applied_load_N=round(P, 2),
+        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced or psl else "grid", applied_load_N=round(P, 2),
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         lab = np.asarray(M.solid).astype(int); bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
-        res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS)
-        if not sliced:                                                       # print settings thinner than a cell: the wall and infill estimate cannot see them
+        res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"
+        if psl:                                                              # an assembly: the printed parts' supports and print times added up
+            got = [(s["gcode"], q["mat"]["rho"] or 0.00124) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]
+            res["support_mass_g"] = round(sum(g.get("support_mm3", 0.0) * r for g, r in got), 2); res["print_time_min"] = round(sum(times), 1) if got and all(times) else None
+            res["needs_supports"] = bool(res["support_mass_g"] >= max(0.02, 0.05 * res["mass_g"])); res["needs_supports_from"] = "slicer"; res["gcode"] = {"parts": {names[i]: s["gcode"] for i, s in enumerate(psl) if s}}
+        if sliced:                                                           # the slicer's own word on it: what it laid down as support, and how long the print takes
+            gi = sliced["gcode"]; res["support_mass_g"] = round(gi.get("support_mm3", 0.0) * (mat["rho"] or 0.00124), 2); res["print_time_min"] = gi.get("print_time_min")
+            if want: res["needs_supports"] = bool(res["support_mass_g"] >= max(0.02, 0.05 * res["mass_g"])); res["needs_supports_from"] = "slicer"   # our own slice asks for supports wherever the slicer wants them; someone else's G-code may have had them off
+        if not sliced and not psl:                                           # print settings thinner than a cell: the wall and infill estimate cannot see them
             blind = [k for k, t in (("walls", pr["walls"] * pr["line"]), ("top", pr["top"] * pr["layer"]), ("bottom", pr["bottom"] * pr["layer"])) if t < h - 1e-9]
             if blind:
                 res["unresolved_print_settings"] = blind
