@@ -16,15 +16,15 @@ layerwise run examples/l_bracket/case.json
 ```
 
 ```
-build x: 16.45 g, first failure 110.3 N (88.8-125.1), between layers, 6.7 N/g
-build y: 18.87 g, first failure 254.9 N (254.9-254.9), in-layer, 13.5 N/g
-build z: 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g
+build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 110.3 N (88.8-125.1), between layers, 6.7 N/g, sag 10.2209 mm at 100.0 N
+build y: 18.87 g, first failure 254.9 N (254.9-254.9), in-layer, 13.5 N/g, sag 8.0491 mm at 100.0 N
+build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g, sag 9.8792 mm at 100.0 N
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
 leg. That takes about a minute, or about 13 seconds with the Rust solver core
 (`cd core && cargo build --release`; same answers, uses every core, and needed for assemblies, G-code and big buckling runs). `layerwise inspect` shows a mesh's bounds and screw holes before you
-write a case, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
+write a case, `layerwise run case.json --dry-run` draws where your supports and loads landed before anything is solved, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
 real CC BY models to try it on.
 
 ## What it models
