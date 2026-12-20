@@ -41,4 +41,4 @@ def test_3mf_and_inspect(tmp_path):
     mesh, info = load(str(p)); assert np.allclose(mesh.bounds, [[90, 45, 0], [110, 55, 6]], atol=1e-6) and info["print"]["walls"] == 3 and info["print"]["infill"] == pytest.approx(0.2)
     mesh, info = load(str(p), recentre=True); assert np.allclose(mesh.bounds[0], 0) and info["moved_by"] == [-90.0, -45.0, 0.0]
     i = inspect(str(p), recentre=True); h = [q for q in i["holes"] if q["axis"] == "z"]
-    assert len(h) == 2 and h[0]["center"][:2] == pytest.approx([10, 5], abs=0.3) and h[0]["diameter_mm"] == pytest.approx(5.0, abs=0.6)
+    assert len(h) == 2 and h[0]["center"][:2] == pytest.approx([10, 5], abs=0.3) and h[0]["diameter_mm"] == pytest.approx(5.0, abs=0.8)

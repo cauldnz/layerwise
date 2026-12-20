@@ -14,7 +14,7 @@ def holes(solid, lo, h, depth=2.0, rmin=0.8, rmax=8.0):
                 ii, jj = np.nonzero(lab == i); r = (len(ii) * h * h / np.pi) ** 0.5
                 if rmin <= r <= rmax and abs(np.ptp(ii) - np.ptp(jj)) <= 2 and len(ii) / ((np.ptp(ii) + 1) * (np.ptp(jj) + 1)) > 0.55:
                     c = [None, None, None]; c[o[0]] = round(float(lo[o[0]] + (ii.mean() + 0.5) * h), 1); c[o[1]] = round(float(lo[o[1]] + (jj.mean() + 0.5) * h), 1)
-                    out.append(dict(face=f"{'xyz'[a]} {side}", axis="xyz"[a], center=c, diameter_mm=round(2 * r, 1)))
+                    out.append(dict(face=f"{'xyz'[a]} {side}", axis="xyz"[a], center=c, diameter_mm=round(float((np.ptp(ii) + np.ptp(jj) + 2) * h / 2), 1), diameter_is_within_mm=round(h, 2)))
     return out
 
 def inspect(path, obj=0, recentre=False, png=None):
