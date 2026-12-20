@@ -414,3 +414,23 @@ def test_core_displacement_on_a_grid_too_small_to_coarsen(monkeypatch):
     z = M.X[:, 2]; bot = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]; F = np.zeros(3 * M.nn); F[3 * top + 2] = -10 / len(top)
     fx = np.concatenate([3 * bot + d for d in range(3)]); u = M.solve(fx, F).copy(); monkeypatch.setenv("LAYERWISE_CORE", "off"); v = M.solve(fx, F)
     assert abs(u[fx]).max() == 0 and abs(u - v).max() < 1e-6 * abs(v).max()
+
+# ---- seeing the setup: where each support and load landed, before any solve
+
+def test_dry_run_places_groups_and_writes_the_picture(tmp_path, capsys):
+    from layerwise import cli
+    c = _box_case(tmp_path, size=(20, 10, 4)); c["supports"][0]["name"] = "clamp"; c["loads"][0]["where"] = dict(all=[dict(plane=dict(axis="z", at="max")), dict(box=dict(min=[15, -1, -1], max=[21, 11, 5]))])
+    (tmp_path / "case.json").write_text(json.dumps(c)); out = tmp_path / "o"; cli.main(["run", str(tmp_path / "case.json"), "--dry-run", "--out", str(out), "--quiet"])
+    said = capsys.readouterr().out; g = {q["name"]: q for q in json.load(open(out / "setup.json"))["groups"]}
+    assert (out / "setup.png").stat().st_size > 10000 and not (out / "results.json").exists() and "Nothing was solved" in said and "clamp" in said
+    assert g["clamp"]["kind"] == "fixed" and "x min" in g["clamp"]["on_faces"] and "x max" not in g["clamp"]["on_faces"] and g["clamp"]["nodes"] == 6 * 3
+    L = g["load 1"]; assert L["force_N"] == [0, 0, -10] and L["on_faces"] == ["x max", "y min", "y max", "z max"] and L["box_mm"][0][2] == 4.0 and L["centre_mm"][0] == pytest.approx(18.0)
+
+def test_run_writes_setup_first_and_maps_look_at_the_profile(tmp_path):
+    from layerwise import cli, plot
+    c = _box_case(tmp_path, size=(20, 10, 4)); (tmp_path / "case.json").write_text(json.dumps(c)); out = tmp_path / "o"
+    cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet", "--no-summary"]); r = json.load(open(out / "results.json"))[0]
+    assert (out / "setup.png").exists() and (out / "map_build_z.png").exists() and [q["kind"] for q in r["groups"]] == ["fixed", "force"]
+    assert plot.thinnest([[0, 0, 0], [20, 10, 4]]) == "z" and plot.thinnest([[0, 0, 0], [3, 10, 40]]) == "x"
+    c["view"] = "all"; (tmp_path / "case.json").write_text(json.dumps(c)); cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet", "--no-summary"])
+    assert all((out / f"map_build_z_along_{v}.png").exists() for v in "xyz")

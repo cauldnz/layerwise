@@ -31,15 +31,23 @@ the run and says so.
    with several objects stops with the list: pick one with `--object`, by index or name. Use these coordinates for the selectors; do not guess them.
 3. **Write a case file** next to the mesh (schema below). If the part fits a named load case, use it and check it
    with `layerwise expand`.
-4. **Run it:** `layerwise run case.json`. It prints the element count and a time estimate first, then progress. Runs
+4. **Check the setup before solving:** `layerwise run case.json --dry-run`. In a few seconds it writes
+   `results/setup.png` and prints one line per support and load: node count, area, centre, extent and which faces of
+   the part it sits on. Look at the picture. Each group has its own colour and name; fixed supports are squares,
+   push-only supports are crosses with an arrow for the way they push, springs are diamonds, and each force is an
+   arrow labelled in newtons with its head at the centre of the patch it is spread over. Filled marks are on the near
+   side of the part, hollow ones on the far side. A load that lands on a face you did not mean (an underside, a side
+   face) shows here. Fix the selectors until it is right.
+5. **Run it:** `layerwise run case.json`. It prints the element count and a time estimate first, then progress. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
    into the same folder overwrites the first. A key the case schema does not know stops the run.
-5. **Look at the map** before quoting a number. White dots are supports, magenta is the load. Check the red is where
-   the part is thin or the layers are being pulled apart.
-6. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the
+6. **Look at the map** before quoting a number. It carries the same support and load marks as `setup.png`, each
+   support with its reaction at the first-failure load, a solid green box where to add plastic and a dashed cyan box
+   where plastic is doing little. Check the red is where the part is thin or the layers are being pulled apart.
+7. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the
    sustained-load figure, and the reactions at the fixings. Then say what would raise it.
-7. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet; `sensitivity` says where), run again at
+8. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet; `sensitivity` says where), run again at
    the same `h`, then `layerwise compare old/results.json new/results.json` (or two case files; it runs them). Keep
    the change only if compare says it is better by more than grid noise. Log each run.
 
@@ -128,7 +136,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
   because a rigid support makes the stress there unreal.
 - `"buckling": true` adds the load at which a thin member bows out.
-- `"view": "z"` sets the axis the stress maps look along (default `"y"`).
+- `"view": "z"` sets the axis the stress maps look along. The default is the axis the part is thinnest in, so the
+  profile shows; `"all"` also writes one map along each axis.
 - **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
   freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
@@ -170,6 +179,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
 - `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
   `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
+- `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
+  of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
 - `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
   what each screw has to hold.
 - `sustained_load_N`: one third of the static figure, a rule of thumb for loads left on. Plastic creeps.

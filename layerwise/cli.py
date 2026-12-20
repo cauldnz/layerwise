@@ -1,9 +1,10 @@
-"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
+    r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     c = sub.add_parser("compare"); c.add_argument("a"); c.add_argument("b")
     e = sub.add_parser("expand"); e.add_argument("case")
@@ -31,10 +32,17 @@ def main(argv=None):
     from . import case as C, plot, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     cache = os.environ.get("LAYERWISE_CACHE") or os.path.join(out, "cache")   # sliced G-code is kept with the results it belongs to
-    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print, cache=cache)
+    name = os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")
+    def on_setup(S): plot.setup(S, png, f"{name}: supports and loads as placed, before solving ({S['grid_mm']} mm grid)")   # written before the solve, so a run that is stopped still leaves it
+    if a.dry_run:
+        r = C.run(case, base, log=(lambda *x: None) if a.quiet else print, cache=cache, dry_run=True, on_setup=on_setup)[0]; print(plot.table(r.pop("_setup")))
+        json.dump(r, open(os.path.join(out, "setup.json"), "w"), indent=1); print(f"Nothing was solved. Look at {png} before running."); return 0
+    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print, cache=cache, on_setup=on_setup)
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
-        plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale)
+        head = f"{name}, {r['applied_load_N']:g} N applied"; view = case.get("view")
+        if view == "all": [plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}_along_{v}.png"), view=v, scale=scale, title=head) for v in "xyz"]
+        plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=None if view == "all" else view, scale=scale, title=head)
         if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
     if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
