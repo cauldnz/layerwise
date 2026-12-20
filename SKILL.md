@@ -34,8 +34,9 @@ python -m pytest -q         # quick checks, a few seconds
    the part is thin or the layers are being pulled apart.
 6. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the
    sustained-load figure, and the reactions at the fixings. Then say what would raise it.
-7. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet), run again at the same `h`, keep it
-   only if the number moved the right way. Log each run.
+7. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet; `sensitivity` says where), run again at
+   the same `h`, then `layerwise compare old/results.json new/results.json` (or two case files; it runs them). Keep
+   the change only if compare says it is better by more than grid noise. Log each run.
 
 ## Named load cases
 
@@ -147,6 +148,16 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `idle_share_of_shell`: the share of solid plastic working at under a tenth of the peak. High means mass to remove.
 - `smooth_score_N`: a strength score averaged over the whole part. It moves smoothly with small design changes where
   `first_failure_N` can jump, so use it to tell whether a small change helped. It is not a failure load.
+- `sensitivity`: where to change the part next, on a coarse grid of blocks (`block_mm`, a sixth of the longest side
+  unless the case sets it). `add` lists the regions where a gram buys the most: each has its box in mesh coordinates,
+  part, plastic mass, share of the strain energy, `energy_per_mass` (1 = the part's average) and `peak_utilisation`
+  (1 = at the limit at the first-failure load). `remove` lists regions under a quarter on both that hold no support
+  or load: thin or hollow these. The maps draw both, and `sensitivity_build_<axis>.json` has every block. Plastic in
+  neither list is doing average work: adding there costs mass for little, cutting there costs strength.
+- `grid_spread`: only after `layerwise run case.json --grid-spread`, which runs the case again on a grid 1.25 times
+  coarser and records how far each number moved, as a fraction. `layerwise compare` uses it as the noise floor, else
+  its own stated defaults. It is a cautious floor: two designs on one grid share most of that error. Mass in
+  particular moves 13 to 26% between grids on the example, so judge a mass change by its sign.
 - `contact`: how many face pairs ended up touching, and the force across them.
 
 The numbers are for ranking designs and finding the next change, not for rating a part. Change one thing, rerun at

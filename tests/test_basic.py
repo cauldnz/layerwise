@@ -231,3 +231,37 @@ def test_load_case_errors_say_what_to_do(tmp_path):
     with pytest.raises(ValueError, match="needs \\['wall', 'down'\\]"): ex(type="wall_hook", wall="z min", downward="-y")
     with pytest.raises(ValueError, match='holes are on.*"fixing": "face"'): ex(type="wall_hook", wall="x min", down="-y")
     assert ex(type="wall_hook", wall="x min", down="-y", fixing="face")["supports"][0]["type"] == "fixed" and ex(type="foot", floor="z min")["buckling"] is True
+
+def _l_bracket(tmp_path, **kw):
+    import shutil
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); shutil.copy(os.path.join(here, "l_bracket.stl"), tmp_path)
+    cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y", **kw); p = tmp_path / "case.json"; json.dump(cs, open(p, "w")); return str(p)
+
+def test_sensitivity_map_and_grid_spread(tmp_path):
+    from layerwise import cli
+    assert cli.main(["run", _l_bracket(tmp_path), "--quiet", "--no-summary", "--grid-spread"]) == 0
+    r = json.load(open(tmp_path / "results" / "results.json"))[0]; s = r["sensitivity"]; blocks = json.load(open(tmp_path / "results" / s["file"]))
+    inside = lambda q, p: all(a <= v <= b for a, v, b in zip(q["box_mm"][0], p, q["box_mm"][1]))
+    assert inside(s["add"][0], [52, 15, 57]) and inside(s["remove"][0], [3, 15, 57])                     # the corner works, the shelf tip beyond the load idles
+    assert not any(q["holds_support_or_load"] for q in s["remove"]) and s["add"][0]["energy_per_mass"] > 1 > s["remove"][0]["energy_per_mass"]
+    assert sum(q["mass_g"] for q in blocks) == pytest.approx(r["mass_g"], rel=0.01) and sum(q["energy_share"] for q in blocks) == pytest.approx(1, abs=0.01)
+    g = r["grid_spread"]; assert g["h_mm"] == [2.0, 2.5] and all(0 <= g[k] < 0.6 for k in ("mass_g", "first_failure_N", "smooth_score_N", "sag_mm"))
+
+def test_compare(tmp_path, capsys):
+    from layerwise import cli, compare
+    a = dict(build_axis="y", grid_mm=1.0, applied_load_N=100.0, mass_g=10.0, deflection_mm_at_applied_load=2.0, smooth_score_N=300.0, strength_to_weight_N_per_g=20.0,
+             strength=dict(median=dict(first_failure_N=200.0)), hot_spots=[dict(at_mm=[1, 2, 3], kind="in-layer")], grid_spread=dict(first_failure_N=0.05, sag_mm=0.5))
+    b = dict(a, mass_g=10.2, deflection_mm_at_applied_load=2.4, strength=dict(median=dict(first_failure_N=230.0)), hot_spots=[dict(at_mm=[1, 2, 23], kind="between layers")]); b.pop("grid_spread")
+    assert compare.spread(a, dict(b, grid_mm=1.25))["first_failure_N"] == pytest.approx(30 / 215, abs=1e-3)
+    for n, r in (("a", a), ("b", b)): json.dump([r], open(tmp_path / f"{n}.json", "w"))
+    assert cli.main(["compare", str(tmp_path / "a.json"), str(tmp_path / "b.json")]) == 0; t = capsys.readouterr().out
+    line = lambda k: next(l for l in t.splitlines() if l.startswith(k))
+    assert "+15.0%" in line("first failure") and "5%" in line("first failure") and line("first failure").endswith("B better")       # measured spread used
+    assert line("sag").endswith("within grid noise") and line("mass").endswith("within grid noise") and "moved 20 mm" in line("hot spot")
+    assert "B is better on first failure" in t and "measured grid_spread" in t
+    assert "defaults" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
+
+def test_compare_runs_case_files(tmp_path):
+    from layerwise import compare
+    p = _l_bracket(tmp_path); r = compare.results(p, log=lambda *a: None); assert r[0]["build_axis"] == "y" and os.path.exists(tmp_path / "results" / "case" / "results.json")
+    assert "same place" in compare.compare(r, compare.results(p, log=None))                                # second call reads the saved results

@@ -6,7 +6,7 @@ coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer 
 (slicer.py). The result is a prediction, not a rating."""
 import json, os, time, numpy as np
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, library, gcode as G
+from . import fea, materials, slicer, library, sensitivity, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -128,6 +128,7 @@ def run(case, base=".", log=print):
         shell_ok = ok; idle = shell_ok & (work < 0.1 * np.percentile(work[shell_ok], 99.8)) if shell_ok.any() else shell_ok
         res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
         p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)
+        res["sensitivity"], blocks = sensitivity.regions(M, u, np.maximum(r["fi_in"], r["fi_il"]), near, lm | (M.held & (M.R != 0)).reshape(-1, 3).any(1), names, res["strength"]["median"]["first_failure_N"] / max(P, 1e-12), case.get("block_mm"))
         if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(np.abs(M.R[[int(q[1]) for q, c in zip(M.pairs, M.closed) if c]]).sum()), 1))
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
@@ -137,5 +138,5 @@ def run(case, base=".", log=print):
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
         res["seconds"] = round(time.time() - t0, 1); res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
         if sliced: res["gcode"] = sliced["gcode"]
-        res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm]); out.append(res)
+        res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks); out.append(res)
     return out
