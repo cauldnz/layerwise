@@ -520,4 +520,31 @@ def test_facing_and_outermost_pick_the_top_face_only(tmp_path):
 def test_peak_inside_the_skipped_zone_is_reported(tmp_path):
     from layerwise import case as C
     said = []; r = C.run(_box_case(tmp_path, size=(40, 10, 6), h=1.0), str(tmp_path), log=lambda *a: said.append(" ".join(map(str, a))))[0]; p = r["excluded_peak"]
-    assert p["beside"] == "fixed 1" and p["at_mm"][0] < 2.6 and p["utilisation"] > 1.0 and ("warning" in p) == (p["utilisation"] > 1.2) == any("WARNING" in s for s in said)   # a cantilever's root is beside its clamp
+    assert p["beside"] == "fixed 1" and p["at_mm"][0] < 2.6 and p["utilisation"] > 1.0 and "warning" not in p and not any("WARNING" in s for s in said)   # a cantilever's root is beside its clamp: reported, no alarm
+    c = _corner_case(tmp_path, [-5, 0, -10]); c["loads"][0]["where"] = dict(all=[dict(plane=dict(axis="z", at="max")), dict(box=dict(min=[15, -1, 0], max=[21, 11, 11]))])
+    p = C.run(c, str(tmp_path), log=lambda *a: None)[0]["excluded_peak"]; assert ("warning" in p) == (p["utilisation"] > 1.2 and p["beside"] in ("floor", "wall"))                # beside a bearing surface it may be real
+
+# ---- print orientation: supports, and settings the grid cannot see
+
+def test_overhang_flag_by_orientation(tmp_path):
+    import trimesh
+    from layerwise import case as C, overhang
+    r = {q["build_axis"]: q for q in C.run(_tee(tmp_path, 40.0, build_axis="all"), str(tmp_path), log=lambda *a: None)}
+    assert r["z"]["needs_supports"] and r["z"]["overhang_area_mm2"] == pytest.approx(64 * 20, rel=0.1)       # plate upright: the whole underside of the arm hangs in the air
+    assert not r["y"]["needs_supports"] and r["y"]["overhang_area_mm2"] == 0                                 # on its side it is an extrusion: nothing overhangs
+    s = np.ones((20, 10, 12), bool); s[6:12, :, 4:8] = False; assert overhang.area(s, 1.0, 2) == 0           # a 6 mm slot through the part bridges
+    s = np.ones((40, 10, 12), bool); s[5:35, :, 4:8] = False; assert overhang.area(s, 1.0, 2) == 280.0       # a 30 mm one does not (its two ends lean on the sides)
+    s = np.zeros((20, 10, 12), bool)
+    for k in range(12): s[:8 + k, :, k] = True                                                               # a 45 degree overhang prints without supports
+    assert overhang.area(s, 1.0, 2) == 0
+    s = np.zeros((40, 10, 12), bool)
+    for k in range(12): s[:8 + 2 * k, :, k] = True                                                           # twice as shallow does not
+    assert overhang.area(s, 1.0, 2) > 50
+
+def test_walls_thinner_than_a_cell_are_flagged(tmp_path):
+    from layerwise import case as C, compare as X
+    said = []; c = _box_case(tmp_path, size=(42, 21, 21), h=1.5); c["print"] = dict(walls=2, line=0.42)
+    a = C.run(c, str(tmp_path), log=lambda *x: said.append(" ".join(map(str, x))))[0]; c["print"]["walls"] = 3; b = C.run(c, str(tmp_path), log=lambda *x: None)[0]
+    assert "walls" in a["unresolved_print_settings"] and any("thinner than one 1.5 mm cell" in s for s in said) and a["mass_g"] == b["mass_g"]     # issue #20: 2 and 3 walls give the same grid
+    for q in (a, b): q.pop("_fields")
+    assert "cannot show that change" in X.compare([a], [b]) and a["solve_s"] >= 0
