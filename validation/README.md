@@ -209,3 +209,33 @@ tie that stops loose parts drifting, and natural frequencies with contact pairs 
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
 None of this says the model matches a real print. It says the sums are done correctly. Broken parts come next.
+
+## Guard rails (20 December 2026)
+
+Three faults found while adding the checks that stop a run instead of writing a wrong number. All three have tests.
+
+1. **Voxeliser.** A ray that passed through the corner-to-corner edge of a square face missed one crossing, so a
+   diagonal line of cells went missing: a plain 20 x 10 x 10 mm box on a 2 mm grid came out as 220 cells, not 250.
+   It needed a square face across x and cell centres on its diagonal. Smooth parts never met it; the example meshes
+   rebuilt from a sampled grid are made of such faces and did. The stray gaps inside those parts were being printed
+   round as extra walls. Four examples changed: the wall hook (333, 321, 182 N to 361, 324, 202 N, and 0.2 to 0.3 g
+   lighter), the tyre lever (75, 54, 36 N to 76, 57, 38 N), the spool holder (up 0.3 to 0.4%) and the cable clip
+   (6 cells, no change in the result).
+2. **Small grids in the Rust core.** On a grid too small to coarsen, the one dense solve ignored the held dofs.
+   Stresses and reactions were right, but every displacement carried a large rigid shift (a 10 x 5 x 5 cell block
+   reported 10,510 mm where the Python solver gives 0.0007 mm). It now agrees with the Python solver to six digits.
+   No example is that small, so none changed.
+3. **Push-only support as the only hold along its axis.** The pass loop started with nothing in contact, so the first
+   solve had nothing holding the part and returned NaN, which went out as a first failure of 1e14 N. It now starts in
+   contact everywhere. The shower-hook case that showed it gives 775 N on its side, against 763 N for the same hook
+   resting on a glass block by contact.
+
+A finer grid does not always give a lower number. Bungee hook, sliced, PETG, first failure in N (issue #42):
+
+| h, mm | build x | build y | build z |
+|---|---|---|---|
+| 1.0 | 392.5 | 320.2 | 514.3 |
+| 0.75 | 368.3 | 304.8 | 488.3 |
+| 0.5 | 390.0 | 309.6 | 506.0 |
+
+Every example was run before and after this change; apart from the four above the numbers are identical.
