@@ -1,9 +1,11 @@
-"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR]   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true")
+    r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
+    r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
+    c = sub.add_parser("compare"); c.add_argument("a"); c.add_argument("b")
     e = sub.add_parser("expand"); e.add_argument("case")
     i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default="0"); i.add_argument("--recentre", action="store_true")
     m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
@@ -23,16 +25,23 @@ def main(argv=None):
         from . import library
         ex = library.expand(json.load(open(a.case)), os.path.dirname(os.path.abspath(a.case)))
         print("{\n" + ",\n".join(f' {json.dumps(k)}: ' + ("[\n  " + ",\n  ".join(json.dumps(x) for x in v) + "\n ]" if k in ("supports", "loads", "parts") else json.dumps(v)) for k, v in ex.items()) + "\n}"); return 0
-    from . import case as C, plot
+    if a.cmd == "compare":
+        from . import compare as X
+        print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
+    from . import case as C, plot, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     res = C.run(case, base, log=(lambda *x: None) if a.quiet else print)
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
-        plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale); r.pop("_fields")
+        plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale)
+        json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
+    if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
+        for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None)): r["grid_spread"] = X.spread(r, r2)
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
-    for r in res:
+    for r in [] if a.no_summary else res:
         s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
                                  f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else ""))
-    print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json")); return 0
+    if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
+    return 0
 
 if __name__ == "__main__": sys.exit(main())

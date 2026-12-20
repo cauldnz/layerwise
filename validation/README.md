@@ -123,6 +123,50 @@ against 13% for the estimate. The failure load still moves with grid size either
 one `h`. On all three build axes the grid turned back from the slicer matches the mesh cell for cell (20,136 of
 20,136 at 1 mm). The Orca and PrusaSlicer routes have not been run.
 
+**The add/remove map** (`sensitivity_check.py`). Is its advice right? For each example bracket, printed on its side
+at 1 mm: one change the map recommends and the same change where it advises against, made as new STLs and rerun.
+Changes are relative to the unchanged part; stiffness is load over sag.
+
+L-bracket (18.87 g, 255 N). The map says add at the corner, x 40-60, z 50-60 (48% of the strain energy in 21% of the
+mass) and remove at the shelf tip, x 0-10 (9% of the mass, 0.1% of the energy).
+
+| Change | Map says | Mass | Stiffness | First failure | Smooth score |
+|---|---|---|---|---|---|
+| Shelf 4 mm thicker next to the corner | add here | +2.1% | +22.4% | +75.5% | +70.9% |
+| The same 4 mm under the shelf tip | not here | +4.7% | +0.1% | 0.0% | +0.6% |
+| Shelf tip thinned from 6 to 3 mm | remove here | -2.8% | -0.1% | -0.1% | -0.4% |
+| The same cut next to the corner | not here | -1.5% | -40.3% | -54.6% | -55.2% |
+
+Bracket with a loose strut (23.15 g, 438 N). The map says add at the lower stop block the strut bears on (21% of the
+energy in 4% of the mass) and lists the upper stop block for removal.
+
+| Change | Map says | Mass | Stiffness | First failure | Smooth score |
+|---|---|---|---|---|---|
+| Lower stop block 6 mm deeper | add here | +1.1% | +12.9% | +30.9% | +28.3% |
+| The same block on the wall leg above the strut | in neither list | +1.4% | -0.1% | -0.2% | +0.2% |
+| Upper stop block halved | remove here | -0.7% | -0.1% | -0.6% | -0.6% |
+| Lower stop block halved | not here | -0.4% | -10.7% | -16.4% | -39.9% |
+
+All eight went the way the map said. The four changes that should do nothing moved every stiffness and strength number by under 1%, which
+is also the best figure we have for how repeatable a comparison on one grid is when the change lines up with the grid.
+The changes were chosen by hand inside the map's regions (the script stops if a box is not where the map says); the
+tool does not yet make the change itself. Two parts, one load each, one orientation: not a general proof.
+
+**Grid spread** (`layerwise run --grid-spread`: the same case at 1.0 and 1.25 mm, difference over the mean).
+
+| Case | Mass | First failure | Smooth score | Sag | Strength/weight |
+|---|---|---|---|---|---|
+| L-bracket, build x | 13% | 1% | 2% | 6% | 11% |
+| L-bracket, build y | 26% | 4% | 3% | 9% | 22% |
+| L-bracket, build z | 13% | 8% | 1% | 3% | 4% |
+| Strut bracket, build y | 23% | 28% | 25% | 23% | 5% |
+
+`layerwise compare` uses a case's own figures when its results have them, else the L-bracket's largest, rounded up
+(25, 10, 5, 10, 20%; buckling assumed 10%, not measured). This is far above the under-1% seen between designs on one
+grid, so "within grid noise" is a cautious verdict. The mass estimate jumps most because 1.8 mm of wall is one or two
+cells; with G-code the mass is the slicer's and does not move. The strut bracket's 6 mm stop blocks do not fit a
+1.25 mm grid, which is why it moves so much.
+
 Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), and the sideways
 tie that stops loose parts drifting.
 

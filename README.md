@@ -42,8 +42,10 @@ real CC BY models to try it on.
   a slicer it says so and uses the estimate. `"bead": true` also uses the direction each wall line runs in.
 - **Named load cases.** `"load_case": {"type": "wall_hook", ...}` sets up the screws, wall and load for ten common
   kinds of part; `layerwise expand` shows what it wrote. [Why these ten](docs/load-cases.md).
-- **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
-  whether a small change helped.
+- **What to change next.** Each run lists the hot spots, how much plastic is idle, a smooth score for telling
+  whether a small change helped, and a coarse map of where to add plastic and where to take it away.
+- **Did the change help.** `layerwise compare old/results.json new/results.json` prints one small table and says
+  which design is better on what, and which differences are within grid noise.
 
 ## How it is checked
 
@@ -52,6 +54,8 @@ real CC BY models to try it on.
 - Buckling agrees with Euler's column formula within 3 to 12%, depending on grid size.
 - Predicted mass was within 0 to 4 g of the designers' slicers on seven published brackets.
 - A bar pulled along and across its layers fails at the two input strengths.
+- The add/remove map's advice was followed and defied on two brackets, eight changes in all; each moved the way the
+  map said.
 - Nothing has been checked against a broken part yet. That comes next and will be published here.
 
 ## Limits
