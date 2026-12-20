@@ -1,0 +1,14 @@
+{
+  "mesh": "handle.stl",
+  "h": 1.0,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 4, "line": 0.42, "top": 5, "bottom": 3, "layer": 0.2, "infill": 0.35},
+  "supports": [
+    {"name": "screw 1", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "z", "center": [9.5, 9.5, 0], "radius": 6.5, "to": 12}}, {"surface": true}]}},
+    {"name": "screw 2", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "z", "center": [9.5, 155.6, 0], "radius": 6.5, "to": 12}}, {"surface": true}]}},
+    {"name": "door", "type": "push_only", "where": {"plane": {"axis": "z", "at": "min"}}}
+  ],
+  "loads": [{"force": [0, 0, 100], "where": {"box": {"min": [0, 72, 26], "max": [19.05, 93, 38.1]}}}],
+  "view": "x"
+}
