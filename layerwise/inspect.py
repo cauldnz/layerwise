@@ -17,7 +17,7 @@ def holes(solid, lo, h, depth=2.0, rmin=0.8, rmax=8.0):
                     out.append(dict(face=f"{'xyz'[a]} {side}", axis="xyz"[a], center=c, diameter_mm=round(float((np.ptp(ii) + np.ptp(jj) + 2) * h / 2), 1), diameter_is_within_mm=round(h, 2)))
     return out
 
-def inspect(path, obj=0, recentre=False, png=None):
+def inspect(path, obj=None, recentre=False, png=None):
     mesh, info = load(path, obj, recentre); size = mesh.bounds[1] - mesh.bounds[0]; h = float(np.clip(size.min() / 40, 0.3, 0.75))
     solid, lo = voxelise(mesh, h); info.update(size_mm=size.round(2).tolist(), volume_cm3=round(float(mesh.volume) / 1000, 2), watertight=bool(mesh.is_watertight),
                                                thinnest_extent_axis="xyz"[int(size.argmin())], holes=holes(solid, lo, h), suggested_h=round(float(np.clip(size.max() / 110, 0.5, 2.0)), 2))

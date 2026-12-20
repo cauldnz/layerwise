@@ -18,7 +18,7 @@ class Part:
         from .voxelise import load, voxelise
         from .inspect import holes
         qs = case["parts"] if "parts" in case else [case]
-        mesh = trimesh.util.concatenate([load(os.path.join(base, q["mesh"]), q.get("object", 0), q.get("recentre", False))[0] for q in qs])
+        mesh = trimesh.util.concatenate([load(os.path.join(base, q["mesh"]), q.get("object"), q.get("recentre", False))[0] for q in qs])
         self.lo, self.hi = mesh.bounds; self.size = self.hi - self.lo; self.h = float(case.get("h", 1.0))
         self.g = float(np.clip(self.size.min() / 40, 0.3, 0.75)); self.solid, self.glo = voxelise(mesh, self.g); self.holes = holes(self.solid, self.glo, self.g)
 

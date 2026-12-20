@@ -4,12 +4,61 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 (fixed regions, springs, at most one push-only plane such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
-import json, os, time, numpy as np
+import difflib, json, os, time, numpy as np, scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from . import fea, materials, slicer, library, sensitivity, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
+
+SEL = {"part", "all", "plane", "box", "cylinder", "surface"}
+KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
+                 "exclude_radius", "block_mm", "view", "name", "notes"},
+        "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print"},
+        "support": {"name", "type", "where", "dofs", "pushes", "k"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
+        "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
+
+def check_keys(case):
+    """Stop on a key the run would ignore, so a misspelt setting cannot quietly change the question being asked."""
+    def chk(d, kind, where):
+        if not isinstance(d, dict): return
+        for k in d:
+            if k not in KEYS[kind]:
+                near = difflib.get_close_matches(k, sorted(KEYS[kind]), 1); raise ValueError(f"unknown key {k!r} in {where}" + (f": did you mean {near[0]!r}?" if near else "") + f" Known keys: {sorted(KEYS[kind])}." +
+                                                                                              (" To send results to another folder use `layerwise run case.json --out DIR`." if k in ("out", "output") else ""))
+    def sel(s, where):
+        chk(s, "selector", where)
+        for k in ("plane", "box", "cylinder"): chk(s.get(k), k, f"{where}, {k}")
+        for q in s.get("all", []): sel(q, where)
+    chk(case, "case", "the case"); chk(case.get("print"), "print", "print"); chk(case.get("contact"), "contact", "contact"); chk(case.get("modal"), "modal", "modal")
+    for i, q in enumerate(case.get("parts", [])): chk(q, "part", f"part {i + 1}"); chk(q.get("print"), "print", f"part {i + 1}, print")
+    for kind in ("support", "load"):
+        for i, q in enumerate(case.get(kind + "s", [])): chk(q, kind, f"{kind} {i + 1}"); sel(q.get("where", {}), f"{kind} {i + 1}, where")
+    for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
+
+def restrained(M, fixed, spring, contact, F, names):
+    """Before solving: every connected piece that carries load needs something that can hold it along the load. Returns
+    True when a push-only support is the only thing holding its piece along its axis (it then starts in contact)."""
+    nd = 3 * M.nn; hold = np.zeros(nd, bool); push = np.zeros(nd, bool)
+    if fixed: hold[np.concatenate(fixed)] = True
+    hold |= spring > 0
+    if contact is not None: push[contact[0]] = True
+    a = np.repeat(M.en[:, 0], 7); b = M.en[:, 1:].ravel(); pa = np.array([(int(q[0]) // 3, int(q[1]) // 3) for q in (M.pairs or [])], int).reshape(-1, 2)
+    g = sp.coo_matrix((np.ones(len(a) + len(pa)), (np.concatenate([a, pa[:, 0]]), np.concatenate([b, pa[:, 1]]))), shape=(M.nn, M.nn))
+    k, lab = connected_components(g, directed=False); used = np.zeros(M.nn, bool); used[M.en.ravel()] = True; scale = max(float(np.abs(F).sum()), 1e-12); lean = False
+    for c in np.unique(lab[used]):
+        w = lab == c; net = np.array([F[d::3][w].sum() for d in range(3)]); h3 = np.array([hold[d::3][w].any() for d in range(3)]); p3 = np.array([push[d::3][w].any() for d in range(3)])
+        if not (np.abs(net) > 1e-9 * scale).any(): continue
+        at = M.X[w].mean(0).round(1).tolist(); part = names[int(M.node_body[np.argmax(w)])] if len(names) > 1 else "the part"
+        if not h3.any() and not p3.any():
+            raise ValueError(f"the load lands on a piece of {part} that no support holds and that touches nothing held: {int(w.sum())} nodes around {at} mm"
+                             + (f" ({k} separate pieces in the grid)" if k > 1 else "") + ". Check the mesh is one body, or move the support or load.")
+        for d in range(3):
+            if abs(net[d]) > 1e-9 * scale and not h3[d]:
+                if p3[d]: lean = True
+                else: raise ValueError(f"nothing holds {part} along {'xyz'[d]}, and the load has a component that way. Add a support that holds {'xyz'[d]} (a fixed support whose dofs include it, or a spring).")
+    return lean
 
 def select(M, sel):
     X = M.X; h = M.h; m = np.ones(M.nn, bool)
@@ -51,16 +100,16 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
     return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
-def run(case, base=".", log=print):
-    case = library.expand(case, base); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+def run(case, base=".", log=print, cache=None):
+    check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
-        loaded = [load(os.path.join(base, q["mesh"]), q.get("object", 0), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
+        loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
         lo = np.min([m.bounds[0] for m, _ in loaded], 0); n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
         solid = np.zeros(n, np.int32); info = dict(loaded[0][1]); vol = 0.0
         for i, (m, _) in enumerate(loaded): solid[voxelise(m, h, lo, n)[0] & (solid == 0)] = i + 1; vol += float(m.volume)
         info["volume_cm3"] = round(vol / 1000, 2)
     else:
-        mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
+        mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     rate = 12000 if fea.core_path() else 850                                 # elements per second: Rust core, or the Python solver
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / rate / 5) * 5)} s per orientation" + ("; buckling adds several times that" if case.get("buckling") else "") + ("; consider a larger h" if ne > 150000 else ""))
@@ -69,7 +118,7 @@ def run(case, base=".", log=print):
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
-    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = os.path.join(base, "results", "cache")
+    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = cache or os.environ.get("LAYERWISE_CACHE") or os.path.join(base, "results", "cache")
     if "gcode" in case: builds = ["z"]
     elif want and ("parts" in case or not fea.core_path() or not slicer.find()):
         log("not slicing (" + ("several parts" if "parts" in case else "needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
@@ -90,6 +139,7 @@ def run(case, base=".", log=print):
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
             if s["type"] == "fixed": fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
+                if contact is not None: raise ValueError("this case has two push_only supports and only one plane is supported so far (issue #35). Model the other bearing as a second part with contact, or hold it with a fixed support.")
                 p = s["where"]["plane"]; a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
                 cd = 3 * np.nonzero(m)[0] + a; contact = (cd, sgn, cd[:0]); groups.append((s.get("name", "push_only"), [cd], p["axis"]))
             elif s["type"] == "spring":                                      # k: N/mm to ground per axis, shared equally between the nodes
@@ -107,14 +157,21 @@ def run(case, base=".", log=print):
             f = np.array(L["force"], float); total += f
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
         md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
+        if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
         u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal)
+        last = (getattr(M, "core_info", None) or {}).get("passes", [{}])[-1].get("residual", 0.0)
+        ps = (getattr(M, "core_info", None) or {}).get("passes", [{}]); moving = len(ps) > 1 and ps[-1]["release"] + ps[-1]["add"] > max(1, ps[-1]["held"] // 50)   # the contact patch never stopped changing
+        off = max(abs(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + total[k])) for k in range(3)) if not moved else 0.0                         # supports must carry exactly the load
+        if not np.isfinite(u).all() or not last <= 1e-3 or moving or off > 0.02 * max(float(np.linalg.norm(total)), 1e-12):
+            raise RuntimeError(f"build {b}: the solve did not settle (residual {last:.1e}, {off:.3g} N of the load not carried by the supports), so there is no result. The part can still move freely somewhere: "
+                               "a support that holds only some axes, a push-only support the load pulls away from, or a part held on a single line. Check the supports.")
         r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []
         if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
         P = float(np.linalg.norm(total))
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
         ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody]; dirn = total / max(P, 1e-12)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(float(M.mass), 2), applied_load_N=round(P, 2),
-                   deflection_mm_at_applied_load=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
+                   sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         if own: res["parts"] = {nm: dict(mass_g=round(g, 2), material=kind(q["mat"])) if q["mat"].get("isotropic") else dict(mass_g=round(g, 2), build_axis="xyz"[q["b"]], material=kind(q["mat"])) for nm, g, q in zip(names, M.part_mass, M.parts)}
         if M.aligned.any(): res["bead"] = dict(aligned_share_of_shell=sliced["aligned_share_of_shell"], note="cells with one clear bead direction are stiff and strong along it; across-bead figures are assumptions, see materials")
         res["reactions_N"] = {}                                              # force each support puts on the part, at the applied load
@@ -147,7 +204,9 @@ def run(case, base=".", log=print):
         res["sensitivity"], blocks = sensitivity.regions(M, u, np.maximum(r["fi_in"], r["fi_il"]), near, lm | (M.held & (M.R != 0)).reshape(-1, 3).any(1), names, res["strength"]["median"]["first_failure_N"] / max(P, 1e-12), case.get("block_mm"))
         if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(np.abs(M.R[[int(q[1]) for q, c in zip(M.pairs, M.closed) if c]]).sum()), 1))
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
-        med = res["strength"]["median"]; res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
+        med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
+        if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")
+        res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)
         if case.get("buckling"):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)

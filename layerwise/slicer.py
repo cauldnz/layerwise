@@ -2,8 +2,8 @@
 
 find() takes $LAYERWISE_SLICER, else bambu-studio, orca-slicer or prusa-slicer on PATH. Bambu Studio and Orca get the
 STL and three small settings files (printer, process, filament); PrusaSlicer gets flags. No supports, skirt or brim.
-G-code is cached by a hash of the mesh as it lies on the bed and the settings. Checked with Bambu Studio 2.9; the Orca
-and PrusaSlicer routes have not been run.
+G-code is cached by a hash of the mesh as it lies on the bed and the settings. Run with Bambu Studio 2.9 and with
+PrusaSlicer 2.7.2 (issue #33); the Orca route has not been run.
 
 The slicer wants z up. UP[b] lists, for each slicer axis, the mesh axis it takes when mesh axis b points up: a turn,
 never a mirror, with the low end of b on the bed."""

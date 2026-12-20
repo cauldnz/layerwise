@@ -286,7 +286,7 @@ impl Dense {
         } } }
         for gl in &lv.links { for &(q, w) in gl { for &(q2, w2) in gl { k[q * n + q2] += lv.kpen * w * w2; } } }
         let top = (0..n).map(|i| k[i * n + i]).fold(0.0, f64::max);
-        let idx: Vec<usize> = (0..n).filter(|&i| k[i * n + i] > 1e-12 * top).collect(); let m = idx.len();
+        let idx: Vec<usize> = (0..n).filter(|&i| k[i * n + i] > 1e-12 * top && (lv.mask.is_empty() || lv.mask[i] > 0.0)).collect(); let m = idx.len();   // held dofs (the finest grid, when it is the only one) stay out
         let mut l = vec![0f64; m * m];
         for r in 0..m { for s in 0..=r { l[r * m + s] = k[idx[r] * n + idx[s]]; } l[r * m + r] = l[r * m + r] * (1.0 + 1e-8) + 1e-10 * top; }
         for j in 0..m {
@@ -309,7 +309,10 @@ struct Opts { degree: usize, ratio: f64 }
 
 /// One V-cycle: levels[0].b in, levels[0].x out.
 fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
-    if levels.len() == 1 { let l = &mut levels[0]; let mut x = std::mem::take(&mut l.x); coarse.solve(&l.b, &mut x); l.x = x; return; }
+    if levels.len() == 1 {                                                           // a grid too small to coarsen: the dense solve is the whole cycle
+        let l = &mut levels[0]; let mut x = std::mem::take(&mut l.x); coarse.solve(&l.b, &mut x);
+        if !l.mask.is_empty() { x.par_iter_mut().zip(l.mask.par_iter()).for_each(|(x, m)| *x *= m); }
+        l.x = x; return; }
     let (head, tail) = levels.split_at_mut(1); let f = &mut head[0];
     f.smooth(true, true, o.degree, o.ratio);
     restrict(&f.g, &tail[0].g, f.fac, &f.r, &mut tail[0].b);
@@ -319,12 +322,14 @@ fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
     f.smooth(false, false, o.degree, o.ratio);
 }
 
-struct Problem { n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
+/// The problem-file tag this build reads. `layerwise-core --version` prints it, so the Python side can tell an old build.
+const FORMAT: &str = "LWS3";
+struct Problem { hold_all: bool, n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
     class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64>, ubar: Vec<f64>, spring: Vec<f64>, mass: Vec<f64> }
 
 /// File: "LWS3", then u32 nx ny nz nclass ncand maxit threads extras npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty tangent, then
 /// class u8[cells], ke f64[nclass x 576], D f64[nclass x 36], fixed u8[dofs], F f64[dofs], cand u64[ncand],
-/// pairs (u64 a, u64 b, f64 gap)[npair], then one f64[dofs] for each bit set in `extras`: 1 x0 (starting guess), 2 ubar (the value
+/// pairs (u64 a, u64 b, f64 gap)[npair], then one f64[dofs] for each of these bits set in `extras`: 1 x0 (starting guess), 2 ubar (the value
 /// each fixed dof is held at, in place of 0), 4 spring (stiffness to ground on that dof), 8 mass (lumped, for the
 /// natural frequencies). Little-endian; cells and nodes in C order (last axis
 /// fastest); dof = 3 x node + direction; class 0 = empty. A pair says dof a may not pass dof b: u[a] - u[b] <= gap.
@@ -349,7 +354,7 @@ fn read_problem(path: &str) -> Problem {
     let pairs: Vec<(usize, usize, f64)> = (0..npair).map(|i| (u8s(o + 24 * i), u8s(o + 24 * i + 8), fl(o + 24 * i + 16))).collect(); o += 24 * npair;
     let mut extra = |bit: usize| if extras & bit != 0 { o += 8 * dofs; f64s(o - 8 * dofs, dofs) } else { Vec::new() };
     let (x0, ubar, spring, mass) = (extra(1), extra(2), extra(4), extra(8));
-    Problem { n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0, ubar, spring, mass }
+    Problem { hold_all: extras & 16 != 0, n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0, ubar, spring, mass }
 }
 
 /// Geometric stiffness of every cell from the stresses of displacement u, at the eight integration points: an 8 x 8
@@ -485,6 +490,7 @@ fn lobpcg(levels: &mut Vec<Level>, coarse: &Dense, o: &Opts, a_apply: &dyn Fn(&[
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 2 && args[1] == "--version" { println!("{}", FORMAT); return; }
     if args.len() == 5 && args[1] == "gcode" { gcode::run(&args[2], args[3].parse().expect("grid size in mm"), &args[4]); return; }
     if args.len() < 3 { eprintln!("usage: layerwise-core problem.bin solution.bin\n       layerwise-core gcode file.gcode grid_mm out.bin"); std::process::exit(2); }
     let p = read_problem(&args[1]); let t0 = Instant::now();
@@ -522,7 +528,9 @@ fn main() {
     let mut closed: Vec<bool> = pairs.iter().map(|q| q.2 <= 1e-9).collect();        // touching pairs start closed
     let mut lam = vec![0f64; pairs.len()];                                           // contact force carried by each pair's multiplier
 
-    let mut act = vec![false; nd]; let mut lmax: Vec<f64> = Vec::new(); let mut log = Vec::new(); let mut total_it = 0; let mut r_full = vec![0f64; nd]; let mut ut = vec![0f64; nd];
+    let mut act = vec![false; nd];
+    if p.hold_all { for &q in &cand { if fixed[q] == 0.0 && used[q] > 0.0 { act[q] = true; } } }      // extras bit 16: nothing else holds the part along the push-only axis, so start in contact everywhere
+    let mut lmax: Vec<f64> = Vec::new(); let mut log = Vec::new(); let mut total_it = 0; let mut r_full = vec![0f64; nd]; let mut ut = vec![0f64; nd];
     let passes = if cand.is_empty() && pairs.is_empty() { 1 } else if pairs.is_empty() { 40 } else { 80 };
     // while the contact patch is still moving, solve loosely; once it settles, solve to the asked tolerance and check again
     let loose = env("LAYERWISE_LOOSE", 1e-4).max(p.tol); let mut tight = passes == 1;

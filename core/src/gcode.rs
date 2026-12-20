@@ -21,13 +21,13 @@ struct Seg { a: [f64; 2], b: [f64; 2], z: f64, lh: f64, kind: u8, vol: f64 }
 pub fn run(path: &str, h: f64, out: &str) {
     let text = std::fs::read_to_string(path).expect("cannot read G-code");
     let (mut x, mut y, mut z, mut lh, mut e_abs, mut last_e) = (0f64, 0f64, 0f64, 0.2f64, false, 0f64);
-    let mut kind = 0u8; let mut dia = 1.75f64; let mut segs: Vec<Seg> = Vec::new(); let mut skipped = 0f64; let mut layers = 0usize;
+    let mut kind = 0u8; let mut dia = 1.75f64; let mut segs: Vec<Seg> = Vec::new(); let mut skipped = 0f64; let layers;
     for line in text.lines() {
         let l = line.trim();
         if let Some(c) = l.strip_prefix(';') {
             let c = c.trim();
             if let Some(v) = c.strip_prefix("FEATURE:").or_else(|| c.strip_prefix("TYPE:")) { kind = kind_of(v); }
-            else if let Some(v) = c.strip_prefix("Z_HEIGHT:") { if let Ok(v) = v.trim().parse() { z = v; layers += 1; } }
+            else if let Some(v) = c.strip_prefix("Z_HEIGHT:") { if let Ok(v) = v.trim().parse() { z = v; } }
             else if let Some(v) = c.strip_prefix("LAYER_HEIGHT:").or_else(|| c.strip_prefix("HEIGHT:")) { if let Ok(v) = v.trim().parse() { lh = v; } }
             else if c.starts_with("filament_diameter") { if let Some(v) = c.split(|ch| ch == '=' || ch == ':').nth(1).and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse().ok()) { dia = v; } }
             continue;
@@ -46,6 +46,7 @@ pub fn run(path: &str, h: f64, out: &str) {
         x = nx; y = ny;
     }
     assert!(!segs.is_empty(), "no extrusion found in the G-code");
+    layers = segs.iter().map(|s| (s.z * 1000.0).round() as i64).collect::<std::collections::BTreeSet<i64>>().len();   // distinct heights of printed moves: the same for every slicer
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for s in &segs { for p in [s.a, s.b] { for d in 0..2 { lo[d] = lo[d].min(p[d]); hi[d] = hi[d].max(p[d]); } } lo[2] = lo[2].min(s.z - s.lh); hi[2] = hi[2].max(s.z); }
     for d in 0..2 { lo[d] -= 0.25; hi[d] += 0.25; }                                  // half a line width outside the path centres
