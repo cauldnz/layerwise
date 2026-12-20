@@ -42,3 +42,14 @@ def test_3mf_and_inspect(tmp_path):
     mesh, info = load(str(p), recentre=True); assert np.allclose(mesh.bounds[0], 0) and info["moved_by"] == [-90.0, -45.0, 0.0]
     i = inspect(str(p), recentre=True); h = [q for q in i["holes"] if q["axis"] == "z"]
     assert len(h) == 2 and h[0]["center"][:2] == pytest.approx([10, 5], abs=0.3) and h[0]["diameter_mm"] == pytest.approx(5.0, abs=0.8)
+
+def test_grid_volume_matches_mesh_and_forces_balance():
+    import json, os, trimesh
+    from layerwise import case as C
+    from layerwise.voxelise import voxelise
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); mesh = trimesh.load(os.path.join(here, "l_bracket.stl"), force="mesh")
+    for h in (1.5, 1.0):
+        s, lo = voxelise(mesh, h); assert s.sum() * h ** 3 == pytest.approx(mesh.volume, rel=0.01)
+    cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y")
+    r = C.run(cs, here, log=lambda *a: None)[0]["reactions_N"]
+    assert r["balance_check"] == pytest.approx([0, 0, 0], abs=0.5) and r["wall screw"][2] == pytest.approx(100, abs=0.5) and r["wall"][0] < 0 < r["wall screw"][0]
