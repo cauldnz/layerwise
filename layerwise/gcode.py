@@ -2,8 +2,18 @@
 
 read() gives, per cell, the volume of wall, skin and sparse infill plastic. as_sliced() turns that into what the solver
 needs: which cells are shell, and how full the rest are. Needs the core: cd core && cargo build --release."""
-import json, os, subprocess, tempfile, numpy as np
+import json, os, re, subprocess, tempfile, numpy as np
 from . import fea
+
+def print_time_min(path):
+    """The slicer's own estimate of print time in minutes, from the comment it writes in the file (Bambu Studio and Orca
+    near the top, PrusaSlicer near the end), or None. It is for the speeds in the settings the file was sliced with."""
+    with open(path, "rb") as f:
+        head = f.read(6000); f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 60000)); text = (head + b"\n" + f.read()).decode("utf8", "ignore")
+    m = re.search(r";\s*(?:estimated printing time \(normal mode\)|total estimated time|model printing time)\s*[:=]\s*([^;\n]+)", text)
+    if not m: return None
+    t = sum(float(x) * {"d": 1440, "h": 60, "m": 1, "s": 1 / 60}[u] for x, u in re.findall(r"(\d+(?:\.\d+)?)\s*([dhms])", m.group(1)))
+    return round(t, 1) if t > 0 else None
 
 def read(path, h):
     exe = fea.core_path()
@@ -12,7 +22,7 @@ def read(path, h):
         out = os.path.join(d, "grid.bin"); run = subprocess.run([exe, "gcode", path, str(h), out], capture_output=True, text=True)
         if run.returncode != 0: raise RuntimeError("G-code reader failed: " + run.stderr[-400:])
         raw = open(out, "rb").read()
-    info = json.loads(run.stdout); n = np.frombuffer(raw, "<u4", 3, 4).astype(int); lo = np.frombuffer(raw, "<f8", 3, 16); a = np.frombuffer(raw, "<f4", offset=48).reshape(5, *n)
+    info = json.loads(run.stdout); info["print_time_min"] = print_time_min(path); n = np.frombuffer(raw, "<u4", 3, 4).astype(int); lo = np.frombuffer(raw, "<f8", 3, 16); a = np.frombuffer(raw, "<f4", offset=48).reshape(5, *n)
     return dict(n=n, lo=lo.copy(), h=h, wall=a[0], skin=a[1], infill=a[2], cos2=a[3], sin2=a[4], info=info)
 
 def as_sliced(g, shell_at=0.5):

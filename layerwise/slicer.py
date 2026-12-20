@@ -1,7 +1,9 @@
 """Slice inside the tool: hand the mesh and the case's print settings to a slicer's command line and get G-code back.
 
 find() takes $LAYERWISE_SLICER, else bambu-studio, orca-slicer or prusa-slicer on PATH. Bambu Studio and Orca get the
-STL and three small settings files (printer, process, filament); PrusaSlicer gets flags. No supports, skirt or brim.
+STL and three small settings files (printer, process, filament); PrusaSlicer gets flags. No skirt or brim. Supports are
+left to the slicer: it adds them where its own overhang check asks, and what it adds is how we know an orientation
+needs them (the part is still simulated on its own). `"enable_support": "0"` in the case's `slice` dict turns them off.
 G-code is cached by a hash of the mesh as it lies on the bed and the settings. Run with Bambu Studio 2.9 and with
 PrusaSlicer 2.7.2 (issue #33); the Orca route has not been run.
 
@@ -31,7 +33,7 @@ def bambu_settings(pr, rho, family, size, extra):
     bed = max(256.0, float(max(size[:2])) + 20); w = str(pr["line"]); fits = {"compatible_printers": ["layerwise machine"]}
     machine = dict(head("machine"), printer_model="layerwise", nozzle_diameter=["0.4"], printable_area=["0x0", f"{bed}x0", f"{bed}x{bed}", f"0x{bed}"], printable_height=str(max(256.0, float(size[2]) + 10)))
     process = dict(head("process"), **fits, layer_height=str(pr["layer"]), initial_layer_print_height=str(pr["layer"]), wall_loops=str(int(pr["walls"])), top_shell_layers=str(int(pr["top"])),
-                   bottom_shell_layers=str(int(pr["bottom"])), top_shell_thickness="0", bottom_shell_thickness="0", sparse_infill_density=f"{100 * pr['infill']:g}%", skirt_loops="0", brim_type="no_brim", enable_support="0",
+                   bottom_shell_layers=str(int(pr["bottom"])), top_shell_thickness="0", bottom_shell_thickness="0", sparse_infill_density=f"{100 * pr['infill']:g}%", skirt_loops="0", brim_type="no_brim", enable_support="1",
                    **{k: w for k in ("line_width", "outer_wall_line_width", "inner_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width", "top_surface_line_width", "initial_layer_line_width")})
     process.update({k: str(v) for k, v in extra.items()})
     filament = dict(head("filament"), **fits, filament_type=[family], filament_density=[f"{rho:g}"], filament_diameter=["1.75"])
@@ -39,14 +41,17 @@ def bambu_settings(pr, rho, family, size, extra):
 
 def prusa_flags(pr, rho, extra):
     f = {"layer-height": pr["layer"], "first-layer-height": pr["layer"], "perimeters": int(pr["walls"]), "top-solid-layers": int(pr["top"]), "bottom-solid-layers": int(pr["bottom"]), "top-solid-min-thickness": 0,
-         "bottom-solid-min-thickness": 0, "fill-density": f"{100 * pr['infill']:g}%", "extrusion-width": pr["line"], "first-layer-extrusion-width": pr["line"], "skirts": 0, "filament-density": f"{rho:g}"}
-    f.update(extra); return [x for k, v in f.items() for x in ("--" + k.replace("_", "-"), str(v))]
+         "bottom-solid-min-thickness": 0, "fill-density": f"{100 * pr['infill']:g}%", "extrusion-width": pr["line"], "first-layer-extrusion-width": pr["line"], "skirts": 0, "filament-density": f"{rho:g}", "support-material": True}
+    f.update(extra); return [x for k, v in f.items() if v is not False for x in (("--" + k.replace("_", "-"),) if v is True else ("--" + k.replace("_", "-"), str(v)))]   # True is a bare switch
 
 def gcode(mesh, b, pr, rho=1.24, family="PLA", cache="results/cache", extra=None, exe=None):
     """G-code for the mesh printed with mesh axis b up. Returns its path, or None when there is no slicer."""
     exe = exe or find()
     if not exe: return None
     m = mesh.copy(); m.vertices = to_bed(m.vertices, b); size = m.bounds[1] - m.bounds[0]; prusa = "prusa" in os.path.basename(exe).lower()
+    if not prusa:                                                            # put it on the middle of the bed ourselves and tell the slicer to leave it: left to arrange, it turns a diagonal part about z,
+        bed = max(256.0, float(max(size[:2])) + 20)                          # and what comes back no longer lines up with the mesh
+        m.apply_translation([(bed - size[0]) / 2 - m.bounds[0][0], (bed - size[1]) / 2 - m.bounds[0][1], -m.bounds[0][2]])
     cfg = prusa_flags(pr, rho, extra or {}) if prusa else bambu_settings(pr, rho, family, size, extra or {})
     key = hashlib.sha1(np.ascontiguousarray(m.vertices, "<f8").tobytes() + np.ascontiguousarray(m.faces, "<i8").tobytes() + json.dumps([cfg, os.path.basename(exe)], sort_keys=True).encode()).hexdigest()[:16]
     d = os.path.abspath(os.path.join(cache, key)); out = os.path.join(d, "plate_1.gcode")
@@ -55,7 +60,7 @@ def gcode(mesh, b, pr, rho=1.24, family="PLA", cache="results/cache", extra=None
     if prusa: cmd = [exe, "--export-gcode", "--output", out] + cfg + [stl]
     else:
         for k, v in cfg.items(): json.dump(v, open(os.path.join(d, k + ".json"), "w"))
-        cmd = [exe, "--load-settings", f"{d}/machine.json;{d}/process.json", "--load-filaments", f"{d}/filament.json", "--slice", "0", "--outputdir", d, "--export-3mf", "sliced.3mf", stl]
+        cmd = [exe, "--load-settings", f"{d}/machine.json;{d}/process.json", "--load-filaments", f"{d}/filament.json", "--arrange", "0", "--orient", "0", "--slice", "0", "--outputdir", d, "--export-3mf", "sliced.3mf", stl]
     run = subprocess.run(cmd, capture_output=True, text=True)
     if run.returncode != 0 or not os.path.exists(out):
         shutil.rmtree(d, ignore_errors=True); raise RuntimeError(f"slicer failed ({os.path.basename(exe)}, exit {run.returncode}): " + (run.stderr or run.stdout)[-400:])
