@@ -56,6 +56,7 @@ def main(argv=None):
     for r in [] if a.no_summary else res:
         s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
                                  f"{r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
+        if "warning" in r.get("excluded_peak", {}): print("  WARNING: " + r["excluded_peak"]["warning"])
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0
 

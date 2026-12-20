@@ -37,7 +37,7 @@ def resolve_material(mat=None):
     return mat
 
 
-FORMAT = "LWS3"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
+FORMAT = "LWS4"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
 _core_checked = {}
 
 def core_check(exe):
@@ -220,12 +220,12 @@ class Model:
         if pairs: pa = np.array(pairs); pr_["a"] = dmap[pa[:, 0].astype(int)]; pr_["b"] = dmap[pa[:, 1].astype(int)]; pr_["g"] = pa[:, 2]
         pen = float(os.environ.get("LAYERWISE_PENALTY", 2.0)) * float(max(K.diagonal().max() for K in self.Kc))
         fx = np.zeros(nfull, np.uint8); fx[dmap[np.asarray(fixed, int)]] = 1; Ff = np.zeros(nfull); Ff[dmap] = F
-        cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); sgn = float(contact[1]) if contact is not None else 0.0
+        cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); csgn = np.broadcast_to(np.asarray(contact[1], float), cand.shape).astype("<f8") if contact is not None else np.zeros(0, "<f8"); sgn = 0.0
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
                 f.write(FORMAT.encode() + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None) | start_held, len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
-                f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
+                f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(csgn.tobytes()); f.write(pr_.tobytes())
                 for a in extras:
                     if a is not None: v = np.zeros(nfull); v[dmap] = a; f.write(v.tobytes())
             run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
@@ -250,7 +250,7 @@ class Model:
 
     def solve(self, fixed, F, contact=None, tol=1e-7, buckle=0, ubar=None, spring=None, modal=None):
         """fixed: dof ids held still. contact: (candidate dof ids, sign, start ids): the support can only push the part
-        in direction sign (active set: release where the support would pull, add where the part penetrates).
+        in direction sign (one number, or one per candidate dof for several planes) (active set: release where the support would pull, add where the part penetrates).
         ubar: per dof, where each fixed dof is held (default 0). spring: per dof, a stiffness to ground in N/mm.
         modal: (mass per dof in tonnes, how many): also the natural frequencies, see `modal`. Afterwards R = K u - F
         is the force every support and spring puts on the part."""
@@ -260,7 +260,7 @@ class Model:
         import pyamg
         nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd); K = self._Ks(); F0 = F; ub = np.zeros(nd)
         if ubar is not None: ub[fixed] = ubar[fixed]; F = F - self.K @ ub                     # solve for the rest, then put ub back
-        if contact is not None: cd, sgn, start = contact; act[start] = True
+        if contact is not None: cd, sg, start = contact; act[start] = True; sgn = np.zeros(nd); sgn[cd] = sg          # per dof: several planes, each pushing its own way
         for it in range(40):
             held = act.copy(); held[fixed] = True; free = np.nonzero(~held)[0]
             Kff = K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, B=self._rigid_modes()[free], max_coarse=500, coarse_solver="splu")
@@ -268,7 +268,7 @@ class Model:
             u = np.zeros(nd); u[free] = uf
             if contact is None: break
             R = self.K @ u - F
-            release = act & (R * sgn < 0); add = np.zeros(nd, bool); add[cd] = (u[cd] * sgn < -1e-7); add &= ~act
+            release = act & (R * sgn < 0); add = np.zeros(nd, bool); add[cd] = (u[cd] * sgn[cd] < -1e-7); add &= ~act
             self.log(f"    contact it {it}: {act.sum()} held, release {release.sum()}, add {add.sum()}, cg {len(res)} its, {time.time() - t0:.0f}s")
             if release.sum() + add.sum() <= max(1, 0.02 * act.sum()): break
             act = (act & ~release) | add

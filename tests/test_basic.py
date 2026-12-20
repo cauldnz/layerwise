@@ -371,10 +371,24 @@ def test_push_only_as_the_only_hold_gives_an_answer(tmp_path):
     c["loads"][0]["force"] = [0, 0, 10]                                       # pulled off the floor: nothing holds it
     with pytest.raises((RuntimeError, ValueError), match="did not settle|nothing holds"): C.run(c, str(tmp_path), log=lambda *a: None)
 
-def test_a_second_push_only_plane_is_an_error(tmp_path):
+def _corner_case(tmp_path, force):
+    """A block in a corner: a floor under it and a wall beside it, both able to push only, and a small patch stopping it sliding along y."""
+    return _box_case(tmp_path, supports=[dict(name="floor", type="push_only", where=dict(plane=dict(axis="z", at="min"))), dict(name="wall", type="push_only", where=dict(plane=dict(axis="x", at="min"))),
+                                         dict(name="guide", type="fixed", dofs="y", where=dict(box=dict(min=[9, 3, -1], max=[11, 7, 1])))],
+                     loads=[dict(force=force, where=dict(plane=dict(axis="z", at="max")))])
+
+def test_two_push_only_planes_each_push_their_own_way(tmp_path, monkeypatch):
     from layerwise import case as C
-    c = _box_case(tmp_path); c["supports"] += [dict(type="push_only", where=dict(plane=dict(axis="z", at="min"))), dict(type="push_only", where=dict(plane=dict(axis="y", at="min")))]
-    with pytest.raises(ValueError, match="two push_only"): C.run(c, str(tmp_path), log=lambda *a: None)
+    r = C.run(_corner_case(tmp_path, [-5, 0, -10]), str(tmp_path), log=lambda *a: None)[0]; R = r["reactions_N"]
+    assert R["floor"][2] == pytest.approx(10.0, abs=0.05) and R["wall"][0] == pytest.approx(5.0, abs=0.05) and R["balance_check"] == pytest.approx([0, 0, 0], abs=0.05)
+    assert [q["pushes"] for q in r["groups"][:2]] == ["+z", "+x"]
+    if fea.core_path():                                                       # the Python solver gives the same answer
+        monkeypatch.setenv("LAYERWISE_CORE", "off"); r2 = C.run(_corner_case(tmp_path, [-5, 0, -10]), str(tmp_path), log=lambda *a: None)[0]
+        assert r2["sag_mm"] == pytest.approx(r["sag_mm"], rel=1e-3) and r2["first_failure_N"] == pytest.approx(r["first_failure_N"], rel=1e-3) and r2["reactions_N"]["wall"][0] == pytest.approx(5.0, abs=0.05)
+
+def test_a_push_only_wall_cannot_pull(tmp_path):
+    from layerwise import case as C
+    with pytest.raises((RuntimeError, ValueError), match="did not settle|nothing holds"): C.run(_corner_case(tmp_path, [5, 0, -10]), str(tmp_path), log=lambda *a: None)   # pushed away from the wall: nothing holds it along x
 
 def test_an_old_core_says_to_rebuild(tmp_path):
     old = tmp_path / "old-core"; old.write_text("#!/bin/sh\necho LWS2\n"); old.chmod(0o755)
@@ -491,3 +505,19 @@ def test_keep_regions_are_never_offered_for_removal(tmp_path):
     assert tip(r)                                                                                     # the arm beyond the load carries nothing in this load case
     c["keep"] = [dict(box=dict(min=[60, -11, 30], max=[71, 11, 50]))]; r = C.run(c, str(tmp_path), log=lambda *a: None)[0]
     assert not tip(r) and any(q.get("kept") for q in r["_fields"]["blocks"]) and r["groups"][-1]["kind"] == "keep"
+
+# ---- supports and loads
+
+def test_facing_and_outermost_pick_the_top_face_only(tmp_path):
+    """Issue #29: a slab through a hook's arm took the underside and both side faces as well as the top."""
+    from layerwise import case as C, library
+    c = _tee(tmp_path, 40.0); c.pop("supports"); c.pop("loads"); c["load_case"] = dict(type="wall_hook", wall="x min", down="-z", at=50, fixing="face", force=50)
+    r = C.run(c, str(tmp_path), log=lambda *a: None, dry_run=True)[0]; L = [q for q in r["groups"] if q["kind"] == "force"][0]
+    assert L["box_mm"][0][2] == L["box_mm"][1][2] == 44.0 and L["nodes"] == 11 * 3                   # the arm's top face (z = 44), 20 mm wide and three node rows along x
+    old = dict(c, load_case=None); old.pop("load_case"); ex = library.expand(c, str(tmp_path)); old["supports"] = ex["supports"]; old["loads"] = [dict(force=[0, 0, -50], where=library.surf(ex["loads"][0]["where"]["all"][0]))]
+    S = [q for q in C.run(old, str(tmp_path), log=lambda *a: None, dry_run=True)[0]["groups"] if q["kind"] == "force"][0]; assert S["box_mm"][0][2] == 36.0 and S["nodes"] > 2 * L["nodes"]   # what it used to take
+
+def test_peak_inside_the_skipped_zone_is_reported(tmp_path):
+    from layerwise import case as C
+    said = []; r = C.run(_box_case(tmp_path, size=(40, 10, 6), h=1.0), str(tmp_path), log=lambda *a: said.append(" ".join(map(str, a))))[0]; p = r["excluded_peak"]
+    assert p["beside"] == "fixed 1" and p["at_mm"][0] < 2.6 and p["utilisation"] > 1.0 and ("warning" in p) == (p["utilisation"] > 1.2) == any("WARNING" in s for s in said)   # a cantilever's root is beside its clamp
