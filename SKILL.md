@@ -113,12 +113,14 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
   `radius`, optional `from` / `to` along the axis; only the two `center` values across the axis are used),
-  `{"surface": true}`, and `all` to intersect them. A plane takes `"tol"` (mm) to widen or narrow its half-cell band.
+  `{"surface": true}`, `{"facing": "+z"}` (surface nodes on faces that look that way), and `all` to intersect them.
+  `"outermost": "+z"` beside `all` keeps, of the nodes selected, the one furthest that way in each line: the top
+  surface and not what lies under it. For a load resting on a part use both, as the named load cases do. A plane takes `"tol"` (mm) to widen or narrow its half-cell band.
 - `fixed` holds a region still (a screw in its hole). `"dofs": "x"` (or `"xy"`, ...) holds it along those axes only.
   Every piece that carries load needs something that holds it along the load, or the run stops and names the axis.
   `push_only` is a surface that can push back but not pull, such
-  as a wall behind a bracket: at `max` it pushes toward minus, at `min` toward plus; `"pushes": "+x"` overrides. One
-  push-only plane per case; a second is an error.
+  as a wall behind a bracket: at `max` it pushes toward minus, at `min` toward plus; `"pushes": "+x"` overrides. A case
+  may have several, each on its own plane and pushing its own way (a slot bearing on three sides).
 - `force` is the total force on the part over the selected region, in newtons, shared equally between its nodes.
   Results scale with load, so 100 N is a fine test load.
 - **A set displacement in place of a force** (press fit, snap fit, crush rib): `{"displacement": [0, 0.3, null],
@@ -134,7 +136,11 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   contact are as the static solve left them, so the case still needs its loads. Shapes go to
   `results/modes_build_<axis>.npz`. Without the Rust core this factorises the matrix: small models only.
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
-  because a rigid support makes the stress there unreal.
+  because a rigid support makes the stress there unreal. The result's `excluded_peak` says how hard the worst
+  skipped plastic is working (1 = the reported limit), where, and beside which support or load. Much of the time
+  that peak is the unreal stress at a rigid support. But when it is beside a support that really bears over an
+  area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
+  warns above 1.2, and modelling the other body as a fixture part with contact settles it.
 - `"buckling": true` adds the load at which a thin member bows out.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
   sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.

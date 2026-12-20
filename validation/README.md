@@ -260,3 +260,30 @@ shift figure only when a results file has it, and otherwise keeps the old cautio
 Sensitivity blocks: on a plate with an arm, moving the arm 3 mm so its root straddles a block edge used to change the
 headline region. With whole blocks per axis and a second cut half a block over, the add region stays on the arm root
 (x 0 to 24, z 24 or 36 to 48). Its share of the strain energy still moves with the cut (90% against 47%).
+
+## Supports and loads (20 December 2026)
+
+**Several push-only planes** (`validation/multi_push_check.py`, issue #35). A 20 x 10 x 10 mm block in a slot, a floor
+and a wall at each end all able to push only, loaded on one end of its top face with 100 N down and 30 N towards the
+far wall. CalculiX does each linear solve on the same mesh; the loop that decides which nodes bear is ours.
+
+| | layerwise | CalculiX |
+|---|---|---|
+| Floor force, N | 100.000 | 100.000 |
+| Near wall force, N | 12.535 | 12.539 |
+| Far wall force, N | -42.535 | -42.539 |
+| Largest displacement, mm | 0.019820 | 0.019820 |
+| Nodes bearing, of 473 | 328 | 325 |
+
+The three nodes that differ sit at the edge of the floor patch and carry almost nothing. This checks the solves and
+the per-plane directions. It does not check the bearing loop against a different contact method.
+
+**Loads on the top face only** (issue #29). `wall_hook` and `cantilever_arm` used to take every surface in a slab
+through the part. They now take the faces that look against the load, outermost first. The wall hook example moved
+from 361, 324, 202 N to 358, 333, 205 N. The spool holder moved more, from 850, 788, 483 N to 997, 950, 574 N, with
+23% less sag: its load had been landing on the underside and end of the arm as well as the top.
+
+**The peak inside the skipped zone** (issue #43, reporting only). On the shower hook held directly, the result now
+carries `excluded_peak`: 1.41 times the reported limit, in-layer, at the slot corner beside the glass top edge, with a
+warning. That is the corner the glass-block contact run named as the weak place. The size of the skipped zone has
+not been changed.

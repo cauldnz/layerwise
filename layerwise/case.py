@@ -1,7 +1,7 @@
 """Run a load case described in JSON on a mesh, as printed. See SKILL.md for the schema.
 
 A case names the mesh, how it sits on the printer (build_axis, in mesh coordinates), the slicer settings, the supports
-(fixed regions, springs, at most one push-only plane such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
+(fixed regions, springs, push-only planes such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
 import difflib, json, os, time, numpy as np, scipy.sparse as sp
@@ -12,7 +12,7 @@ from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
 
-SEL = {"part", "all", "plane", "box", "cylinder", "surface"}
+SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
                  "exclude_radius", "block_mm", "view", "keep", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
@@ -61,12 +61,27 @@ def restrained(M, fixed, spring, contact, F, names):
                 else: raise ValueError(f"nothing holds {part} along {'xyz'[d]}, and the load has a component that way. Add a support that holds {'xyz'[d]} (a fixed support whose dofs include it, or a spring).")
     return lean
 
+def facing(M, d):
+    """Surface nodes on faces that look along d ("+z", "-x", ...): the cell next door that way is empty or another part."""
+    a = AX[d[-1]]; up = d[0] != "-"; lab = np.asarray(M.solid).astype(int); nxt = np.zeros_like(lab); src = [slice(None)] * 3; dst = [slice(None)] * 3
+    src[a] = slice(1, None) if up else slice(None, -1); dst[a] = slice(None, -1) if up else slice(1, None); nxt[tuple(dst)] = lab[tuple(src)]
+    en = M.en[((lab > 0) & (nxt != lab))[M.eijk]]; xa = M.X[en][:, :, a]; on = xa == (xa.max(1) if up else xa.min(1))[:, None]
+    m = np.zeros(M.nn, bool); m[en[on]] = True; return m
+
+def outermost(M, m, d):
+    """Of the nodes in m, the one furthest along d in each line of nodes running that way: the top surface, not what lies under it."""
+    a = AX[d[-1]]; o = [i for i in range(3) if i != a]; idx = np.nonzero(m)[0]
+    if not len(idx): return m
+    key = np.round(M.X[idx][:, o] / M.h).astype(np.int64); _, inv = np.unique(key, axis=0, return_inverse=True); v = M.X[idx, a] * (1 if d[0] != "-" else -1)
+    best = np.full(inv.max() + 1, -np.inf); np.maximum.at(best, inv.ravel(), v); out = np.zeros(M.nn, bool); out[idx[v >= best[inv.ravel()] - 1e-9]] = True; return out
+
 def select(M, sel):
     X = M.X; h = M.h; m = np.ones(M.nn, bool)
     if "part" in sel: m &= M.node_body == M.part_names.index(sel["part"])
+    if "facing" in sel: m &= facing(M, sel["facing"])
     if "all" in sel:
         for s in sel["all"]: m &= select(M, s)
-        return m
+        return outermost(M, m, sel["outermost"]) if "outermost" in sel else m
     if "plane" in sel:
         p = sel["plane"]; a = AX[p["axis"]]; at = p.get("at", "max"); v = X[:, a].max() if at == "max" else X[:, a].min() if at == "min" else float(at)
         m &= np.abs(X[:, a] - v) <= p.get("tol", 0.51 * h)
@@ -78,7 +93,7 @@ def select(M, sel):
         if "from" in c: m &= X[:, a] >= c["from"] - 1e-9
         if "to" in c: m &= X[:, a] <= c["to"] + 1e-9
     if sel.get("surface"): m &= M.surf
-    return m
+    return outermost(M, m, sel["outermost"]) if "outermost" in sel else m
 
 def first_failure(r, ok, P, pct=99.8):
     fin, fil = r["fi_in"][ok], r["fi_il"][ok]
@@ -146,16 +161,16 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
                       parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
-        fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
+        fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
             if s["type"] == "fixed": shown.append(placement(M, m, dict(name=s.get("name", f"fixed {len(groups) + 1}"), kind="fixed", holds=s.get("dofs", "xyz")))); fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
-                if contact is not None: raise ValueError("this case has two push_only supports and only one plane is supported so far (issue #35). Model the other bearing as a second part with contact, or hold it with a fixed support.")
                 p = s["where"]["plane"]; a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
-                cd = 3 * np.nonzero(m)[0] + a; contact = (cd, sgn, cd[:0]); groups.append((s.get("name", "push_only"), [cd], p["axis"]))
-                shown.append(placement(M, m, dict(name=s.get("name", "push_only"), kind="push_only", pushes=("+" if sgn > 0 else "-") + p["axis"])))
+                cd = 3 * np.nonzero(m)[0] + a; planes.append((cd, np.full(len(cd), sgn))); groups.append((s.get("name", "push_only" if len(planes) == 1 else f"push_only {len(planes)}"), [cd], p["axis"]))
+                cd, first = np.unique(np.concatenate([q[0] for q in planes]), return_index=True); contact = (cd, np.concatenate([q[1] for q in planes])[first], cd[:0])    # any number of planes, each pushing its own way
+                shown.append(placement(M, m, dict(name=groups[-1][0], kind="push_only", pushes=("+" if sgn > 0 else "-") + p["axis"])))
             elif s["type"] == "spring":                                      # k: N/mm to ground per axis, shared equally between the nodes
                 ax = [d for d in range(3) if s["k"][d]]; dl = [3 * np.nonzero(m)[0] + d for d in ax]; groups.append((s.get("name", f"spring {len(groups) + 1}"), dl, "".join("xyz"[d] for d in ax)))
                 for d, q in zip(ax, dl): spring[q] += s["k"][d] / m.sum()
@@ -235,6 +250,14 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
         if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")
         res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
+        skipped = M.isshell & near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt)   # plastic left out of the check for being beside a support or load
+        if skipped.any():
+            wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] != "keep"), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))
+            res["excluded_peak"] = dict(utilisation=round(float(wk[e] * med["first_failure_N"] / max(P, 1e-12)), 2), at_mm=[round(float(v), 1) for v in M.ec[e]], beside=beside["name"], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer")
+            if res["excluded_peak"]["utilisation"] > 1.2:
+                res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the {ex:g} mm zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
+                                                   "If that support or load bears on the part over an area in real life, the weak place may be there and the quoted load too high.")
+                log("  WARNING: " + res["excluded_peak"]["warning"])
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)
         if case.get("buckling"):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)

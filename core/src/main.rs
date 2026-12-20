@@ -323,11 +323,11 @@ fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
 }
 
 /// The problem-file tag this build reads. `layerwise-core --version` prints it, so the Python side can tell an old build.
-const FORMAT: &str = "LWS3";
+const FORMAT: &str = "LWS4";
 struct Problem { hold_all: bool, n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
-    class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64>, ubar: Vec<f64>, spring: Vec<f64>, mass: Vec<f64> }
+    class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, cand_sign: Vec<f64>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64>, ubar: Vec<f64>, spring: Vec<f64>, mass: Vec<f64> }
 
-/// File: "LWS3", then u32 nx ny nz nclass ncand maxit threads extras npair mode nmodes max_levels (0 = no limit), f64 tol sign h penalty tangent, then
+/// File: "LWS4", then u32 nx ny nz nclass ncand maxit threads extras npair mode nmodes max_levels (0 = no limit), f64 tol sign (unused since LWS4) h penalty tangent, then
 /// class u8[cells], ke f64[nclass x 576], D f64[nclass x 36], fixed u8[dofs], F f64[dofs], cand u64[ncand],
 /// pairs (u64 a, u64 b, f64 gap)[npair], then one f64[dofs] for each of these bits set in `extras`: 1 x0 (starting guess), 2 ubar (the value
 /// each fixed dof is held at, in place of 0), 4 spring (stiffness to ground on that dof), 8 mass (lumped, for the
@@ -338,7 +338,7 @@ struct Problem { hold_all: bool, n: [usize; 3], nclass: usize, tol: f64, sign: f
 /// loose part drifting. mode bit 0: also find the lowest buckling factors (nmodes of them). mode >> 8: how many natural
 /// frequencies to find (needs mass).
 fn read_problem(path: &str) -> Problem {
-    let d = std::fs::read(path).expect("cannot read problem file"); assert!(&d[0..4] == b"LWS3", "not a layerwise problem file (LWS3): rebuild the core or update the Python package");
+    let d = std::fs::read(path).expect("cannot read problem file"); assert!(&d[0..4] == FORMAT.as_bytes(), "not a layerwise problem file ({}): rebuild the core or update the Python package", FORMAT);
     let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as usize; let fl = |o: usize| f64::from_le_bytes(d[o..o + 8].try_into().unwrap());
     let u8s = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) as usize;
     let (n, nclass, ncand, maxit, threads, extras, npair, mode, nmodes, max_levels) = ([u(4), u(8), u(12)], u(16), u(20), u(24), u(28), u(32), u(36), u(40), u(44), u(48));
@@ -351,10 +351,11 @@ fn read_problem(path: &str) -> Problem {
     let fixed = d[o..o + dofs].to_vec(); o += dofs;
     let f = f64s(o, dofs); o += 8 * dofs;
     let cand: Vec<usize> = (0..ncand).map(|i| u8s(o + 8 * i)).collect(); o += 8 * ncand;
+    let cand_sign = f64s(o, ncand); o += 8 * ncand;                                  // which way each push-only dof is pushed: several planes, each with its own direction
     let pairs: Vec<(usize, usize, f64)> = (0..npair).map(|i| (u8s(o + 24 * i), u8s(o + 24 * i + 8), fl(o + 24 * i + 16))).collect(); o += 24 * npair;
     let mut extra = |bit: usize| if extras & bit != 0 { o += 8 * dofs; f64s(o - 8 * dofs, dofs) } else { Vec::new() };
     let (x0, ubar, spring, mass) = (extra(1), extra(2), extra(4), extra(8));
-    Problem { hold_all: extras & 16 != 0, n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, pairs, x0, ubar, spring, mass }
+    Problem { hold_all: extras & 16 != 0, n, nclass, tol, sign, h, penalty, tangent, maxit, threads, mode, nmodes, max_levels, class, ke, dmat, fixed, f, cand, cand_sign, pairs, x0, ubar, spring, mass }
 }
 
 /// Geometric stiffness of every cell from the stresses of displacement u, at the eight integration points: an 8 x 8
@@ -576,7 +577,7 @@ fn main() {
         ut.par_iter_mut().zip(u.par_iter()).zip(ubar.par_iter()).for_each(|((t, u), b)| *t = u + b);
         apply(&g0, &cell, &p.ke, &ut, &mut r_full); r_full.par_iter_mut().zip(f.par_iter()).for_each(|(r, f)| *r -= f);     // support, spring and contact forces
         let (mut release, mut add) = (Vec::new(), Vec::new());
-        for &q in &cand { if act[q] { if r_full[q] * p.sign < 0.0 { release.push(q); } } else if fixed[q] == 0.0 && u[q] * p.sign < -1e-7 { add.push(q); } }
+        for (&q, &sg) in cand.iter().zip(&p.cand_sign) { if act[q] { if r_full[q] * sg < 0.0 { release.push(q); } } else if fixed[q] == 0.0 && u[q] * sg < -1e-7 { add.push(q); } }
         let (mut open, mut shut) = (Vec::new(), Vec::new());
         let umax = ut.par_iter().map(|v| v.abs()).reduce(|| 0.0, f64::max); let mut worst = 0f64;
         for (i, q) in pairs.iter().enumerate() { let over = ut[q.0] - ut[q.1] - q.2;

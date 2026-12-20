@@ -63,6 +63,11 @@ class Part:
         return out + [{"name": name, "type": "push_only", "where": plane(a, side)}]
 
 def surf(*sel): return {"all": [*sel, {"surface": True}]}
+def against(d): return ("+" if d[0] == "-" else "-") + d[-1]
+def sits_on(sel, down):
+    """The faces in sel that a load pushing along `down` rests on: those facing against it, and of those the outermost, so an
+    underside, a side face or a second member lower down is not caught."""
+    return {"all": [sel, {"facing": against(down)}], "outermost": against(down)}
 
 def shelf_bracket(P, lc, F):
     a, side = face(lc["wall"]); d = lc["down"]; top = plane(AX[d[-1]], "min" if d[0] != "-" else "max")
@@ -71,11 +76,11 @@ def shelf_bracket(P, lc, F):
 
 def wall_hook(P, lc, F):
     a, side = face(lc["wall"]); at = lc.get("at", P.size[a] * 2 / 3); w = max(2.5, P.h)
-    return P.mounted(lc["wall"], lc), [{"force": vec(lc["down"], F), "where": surf(P.band(a, side, at - w, at + w))}]
+    return P.mounted(lc["wall"], lc), [{"force": vec(lc["down"], F), "where": sits_on(P.band(a, side, at - w, at + w), lc["down"])}]
 
 def cantilever_arm(P, lc, F):
     a, side = face(lc["wall"])
-    return P.mounted(lc["wall"], lc), [{"force": vec(lc["down"], F), "where": surf(P.band(a, side, lc.get("from", P.size[a] / 4), lc.get("to", P.size[a])))}]
+    return P.mounted(lc["wall"], lc), [{"force": vec(lc["down"], F), "where": sits_on(P.band(a, side, lc.get("from", P.size[a] / 4), lc.get("to", P.size[a])), lc["down"])}]
 
 def pull_handle(P, lc, F):
     a, side = face(lc["base"]); b = P.longest(skip=(a,)); mid = (P.lo[b] + P.hi[b]) / 2; g = lc.get("grip", 0.2 * P.size[b]) / 2
