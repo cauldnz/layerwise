@@ -293,8 +293,15 @@ not been changed.
 | | named load case | reference |
 |---|---|---|
 | Bungee hook, flat, 0.75 mm grid, `j_hook` | 484 N | 486 N, the hand-written case |
-| Shower hook, on its side, 0.8 mm grid, `over_edge_hook`, straight down | 708 N | 763 N, resting on a glass block by contact |
-| The same with `"tug": 45` | 387 N | 356 N, the same contact run |
+| Shower hook, on its side, 0.8 mm grid, `over_edge_hook`, straight down | 708 N | 629 N, resting on a glass block by contact |
+| The same with `"tug": 45` | 387 N | 283 N, the same contact run |
+
+The contact figures are with the glass block marked as a fixture, so only the hook is checked. An earlier pair, 763 and
+356 N, had the block's cells in the check and read too high. So the named load case reads 12% and 37% above the
+contact run. It agrees on which case governs and on where the hook is working hardest (the slot corner, 14.8, 52.2
+against 14.8, 50.0), but part of that corner still falls in the zone skipped beside the bearing nodes: the tug run's
+`excluded_peak` is 1.9 times its reported limit, and 387 / 1.9 is the contact run's worst element (199 N). Until the
+skipped zone is settled (issue #43), read `over_edge_hook` as a ranking tool and use the contact run for the number.
 
 For the tug, the first try gave 559 N with the hot spot in the wrong place: all the plastic beside the slot faces was
 being skipped, though most of each face had lifted off. With `"exclude_bearing_only": true`, which this load case
@@ -358,3 +365,7 @@ not turned, and their sliced figures are unchanged.
 tug, 100 N each: 708 N and 387 N, the tug governs, and the envelope asks for plastic at the leg (busiest straight
 down) and at the slot corner (busiest in the tug). On a test part, the arm beyond a mid-arm load is offered for
 removal when that case runs alone and is not once a tip load is run with it.
+
+**The contact run that used to stall** (issue #36). The shower hook on its glass block, 48,235 elements: the tug case
+now settles in 18 passes and 67 s, and straight down in 47 s. The same case was stopped by hand after 12 minutes
+before the pass loop was changed to stop going round in circles (#56); which change cured it was not isolated.
