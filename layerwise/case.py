@@ -14,7 +14,7 @@ AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "block_mm", "bridge_mm", "view", "keep", "name", "notes"},
+                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
@@ -166,7 +166,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
-            m = select(M, s["where"]); marks |= m
+            m = select(M, s["where"]); marks |= m & (s["type"] != "push_only" or not case.get("exclude_bearing_only"))
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
             if s["type"] == "fixed": shown.append(placement(M, m, dict(name=s.get("name", f"fixed {len(groups) + 1}"), kind="fixed", holds=s.get("dofs", "xyz")))); fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
@@ -210,6 +210,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []
         if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
         P = float(np.linalg.norm(total))
+        if contact is not None and case.get("exclude_bearing_only"): marks[contact[0][M.act[contact[0]]] // 3] = True    # skip only beside the nodes that ended up bearing: plastic beside the part of a push-only support that lifted off is checked
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
         fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed
         ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt); dirn = total / max(P, 1e-12)

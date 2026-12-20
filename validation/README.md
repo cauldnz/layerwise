@@ -287,3 +287,29 @@ from 361, 324, 202 N to 358, 333, 205 N. The spool holder moved more, from 850, 
 carries `excluded_peak`: 1.41 times the reported limit, in-layer, at the slot corner beside the glass top edge, with a
 warning. That is the corner the glass-block contact run named as the weak place. The size of the skipped zone has
 not been changed.
+
+**Two hook load cases** (issue #39), tried on the owner's own hooks, estimate mode, PETG:
+
+| | named load case | reference |
+|---|---|---|
+| Bungee hook, flat, 0.75 mm grid, `j_hook` | 484 N | 486 N, the hand-written case |
+| Shower hook, on its side, 0.8 mm grid, `over_edge_hook`, straight down | 708 N | 763 N, resting on a glass block by contact |
+| The same with `"tug": 45` | 387 N | 356 N, the same contact run |
+
+For the tug, the first try gave 559 N with the hot spot in the wrong place: all the plastic beside the slot faces was
+being skipped, though most of each face had lifted off. With `"exclude_bearing_only": true`, which this load case
+turns on, the skipped zone round a push-only support covers only the nodes that end up bearing, and the hot spot is
+at the slot corner (14.8, 50.0), where the contact run put it.
+
+That setting is off everywhere else. Turned on for the examples that have a screw and a push-only wall, it uncovers
+the plastic just outside each screw's own skipped zone, where the rigid screw patch still raises the stress:
+
+| Example | default | `exclude_bearing_only` |
+|---|---|---|
+| L-bracket, x / y / z up | 110 / 255 / 180 N | 112 / 224 / 101 N |
+| Shelf bracket | 945 N | 475 N |
+| Strut bracket, with / without strut | 438 / 198 N | 252 / 184 N |
+| Handle, x / y / z up | 1288 / 748 / 1051 N | 1299 / 754 / 1056 N |
+
+CalculiX on quadratic tetrahedra gave 225 to 249 N for the L-bracket with y up, which sits between the two. Which
+is nearer a real bracket is a question for a broken part, so the default has not moved (issue #43).
