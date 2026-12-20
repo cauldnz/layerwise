@@ -14,8 +14,8 @@ AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "block_mm", "view", "name", "notes"},
-        "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print"},
+                 "exclude_radius", "block_mm", "view", "keep", "name", "notes"},
+        "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
 
@@ -35,6 +35,7 @@ def check_keys(case):
     for i, q in enumerate(case.get("parts", [])): chk(q, "part", f"part {i + 1}"); chk(q.get("print"), "print", f"part {i + 1}, print")
     for kind in ("support", "load"):
         for i, q in enumerate(case.get(kind + "s", [])): chk(q, kind, f"{kind} {i + 1}"); sel(q.get("where", {}), f"{kind} {i + 1}, where")
+    for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
 
 def restrained(M, fixed, spring, contact, F, names):
@@ -108,18 +109,19 @@ def placement(M, m, extra):
     return dict(extra, nodes=int(m.sum()), area_mm2=round(float((m & M.surf).sum() * M.h ** 2), 1), centre_mm=[round(float(v), 2) for v in X.mean(0)],
                 box_mm=[[round(float(v), 2) for v in X.min(0)], [round(float(v), 2) for v in X.max(0)]], on_faces=faces, _at=X)
 
-def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None):
+def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shift=0.0):
     """dry_run: stop once the supports and loads are placed on the first build orientation, and return their placement
-    (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve."""
+    (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve. shift: move the grid
+    origin this fraction of a cell, to measure how much of a result is where the grid happens to fall."""
     check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
-        lo = np.min([m.bounds[0] for m, _ in loaded], 0); n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
+        lo = np.min([m.bounds[0] for m, _ in loaded], 0) - shift * h; n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
         solid = np.zeros(n, np.int32); info = dict(loaded[0][1]); vol = 0.0
         for i, (m, _) in enumerate(loaded): solid[voxelise(m, h, lo, n)[0] & (solid == 0)] = i + 1; vol += float(m.volume)
         info["volume_cm3"] = round(vol / 1000, 2)
     else:
-        mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
+        mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h, mesh.bounds[0] - shift * h if shift else None); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     rate = 12000 if fea.core_path() else 850                                 # elements per second: Rust core, or the Python solver
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / rate / 5) * 5)} s per orientation" + ("; buckling adds several times that" if case.get("buckling") else "") + ("; consider a larger h" if ne > 150000 else ""))
@@ -173,6 +175,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None):
         setup = dict(build_axis=b, grid_mm=h, groups=shown, solid=M.X[M.surf], bounds=[M.X[M.surf].min(0), M.X[M.surf].max(0)], exclude_radius=float(case.get("exclude_radius", 2.5)))
         if on_setup and b == builds[0]: on_setup(setup)
         if dry_run: return [dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), groups=[{k: v for k, v in q.items() if k != "_at"} for q in shown], _setup=setup)]
+        keep = np.zeros(M.nn, bool)                                           # regions with a job the load case does not show: never offered for removal
+        for i, sel in enumerate(case.get("keep", [])):
+            m = select(M, sel); keep |= m
+            if not m.any(): raise ValueError(f"keep region selects no nodes: {sel}")
+            shown.append(placement(M, m, dict(name=f"keep {i + 1}", kind="keep")))
         md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
         if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
         u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal)
@@ -186,10 +193,13 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None):
         if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
         P = float(np.linalg.norm(total))
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
-        ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody]; dirn = total / max(P, 1e-12)
-        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(float(M.mass), 2), applied_load_N=round(P, 2),
+        fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed
+        ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt); dirn = total / max(P, 1e-12)
+        printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
+        res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced else "grid", applied_load_N=round(P, 2),
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
-        if own: res["parts"] = {nm: dict(mass_g=round(g, 2), material=kind(q["mat"])) if q["mat"].get("isotropic") else dict(mass_g=round(g, 2), build_axis="xyz"[q["b"]], material=kind(q["mat"])) for nm, g, q in zip(names, M.part_mass, M.parts)}
+        if own: res["parts"] = {nm: dict(mass_g=round(g, 2), material=kind(q["mat"]), **({} if q["mat"].get("isotropic") else {"build_axis": "xyz"[q["b"]]}), **({"fixture": True} if i in fixt else {})) for i, (nm, g, q) in enumerate(zip(names, M.part_mass, M.parts))}
+        if fixt: res["fixtures"] = dict(parts=[names[i] for i in fixt], mass_g=round(sum(float(M.part_mass[i]) for i in fixt), 2), note="left out of mass, the strength check, hot spots, idle share and the add/remove regions")
         if M.aligned.any(): res["bead"] = dict(aligned_share_of_shell=sliced["aligned_share_of_shell"], note="cells with one clear bead direction are stiff and strong along it; across-bead figures are assumptions, see materials")
         res["reactions_N"] = {}                                              # force each support puts on the part, at the applied load
         seen = np.zeros(nd, bool)
@@ -219,7 +229,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None):
         shell_ok = ok; idle = shell_ok & (work < 0.1 * np.percentile(work[shell_ok], 99.8)) if shell_ok.any() else shell_ok
         res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
         p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)
-        res["sensitivity"], blocks = sensitivity.regions(M, u, np.maximum(r["fi_in"], r["fi_il"]), near, lm | (M.held & (M.R != 0)).reshape(-1, 3).any(1), names, res["strength"]["median"]["first_failure_N"] / max(P, 1e-12), case.get("block_mm"))
+        res["sensitivity"], blocks = sensitivity.regions(M, u, np.maximum(r["fi_in"], r["fi_il"]), near, lm | (M.held & (M.R != 0)).reshape(-1, 3).any(1), names, res["strength"]["median"]["first_failure_N"] / max(P, 1e-12), case.get("block_mm"), skip=fixt, keep=keep if keep.any() else None)
         if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(np.abs(M.R[[int(q[1]) for q, c in zip(M.pairs, M.closed) if c]]).sum()), 1))
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]

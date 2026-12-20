@@ -11,7 +11,7 @@ from matplotlib.lines import Line2D
 
 COLOURS = ["#00a6d6", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#7f7f7f"]
 BOX = dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85)
-LOAD = "#e6007e"; MARK = dict(fixed="s", push_only="x", spring="D", force="o", displacement="o")
+LOAD = "#e6007e"; MARK = dict(fixed="s", push_only="x", spring="D", force="o", displacement="o", keep=".")
 
 def thinnest(bounds):
     """The axis to look along when the case does not say: the one the part is thinnest in, so the profile shows."""
@@ -26,13 +26,14 @@ def _vector(q):
 
 def _describe(q, reaction=None):
     what = dict(fixed=lambda: f"fixed {q['holds']}", push_only=lambda: f"push-only, pushes {q['pushes']}", spring=lambda: "spring " + "/".join(f"{k:g}" for k in q["k_N_per_mm"]) + " N/mm",
-                force=lambda: "force [" + ", ".join(f"{v:g}" for v in q["force_N"]) + "] N", displacement=lambda: f"moved {q['displacement_mm']} mm")[q["kind"]]()
+                keep=lambda: "kept: never offered for removal", force=lambda: "force [" + ", ".join(f"{v:g}" for v in q["force_N"]) + "] N", displacement=lambda: f"moved {q['displacement_mm']} mm")[q["kind"]]()
     return f"{q['name']}: {what}, {q['nodes']} nodes" + (f", {reaction:.0f} N at first failure" if reaction is not None else "")
 
 def colours(groups):
     out = []; k = 0
     for q in groups:
         if q["kind"] in ("force", "displacement"): out.append(LOAD)
+        elif q["kind"] == "keep": out.append("#555555")
         else: out.append(COLOURS[k % len(COLOURS)]); k += 1
     return out
 

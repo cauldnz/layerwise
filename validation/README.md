@@ -239,3 +239,24 @@ A finer grid does not always give a lower number. Bungee hook, sliced, PETG, fir
 | 0.5 | 390.0 | 309.6 | 506.0 |
 
 Every example was run before and after this change; apart from the four above the numbers are identical.
+
+## Noise between two designs on one grid (20 December 2026)
+
+`--grid-spread` compares two grid sizes. Two designs compared at one grid size share most of that error, so its
+figures hid real changes (issues #19 and #27). `--grid-shift` reruns the case at the same grid size with the grid
+moved a quarter of a cell. Relative change in each number:
+
+| Part, grid | mass | first failure | smooth score | sag |
+|---|---|---|---|---|
+| L-bracket, 1 mm, three orientations | 0.1% | 0.5 to 2.0% | 0.7 to 1.0% | 1.5 to 1.9% |
+| Handle, 1 mm, as sliced | 2.4% | 2.7% | 0.3% | 10.8% |
+| Carabiner body, 0.75 mm | 6.4% | 0.1% | 8.1% | 4.0% |
+| Carabiner body, 0.75 against 0.94 mm (`--grid-spread`) | 15.6% | 13.2% | 16.5% | 12.1% |
+
+The L-bracket's faces sit on grid lines, so moving the grid a quarter of a cell changes almost nothing: for a part
+like that the figure understates the noise. Three parts are not enough to set a default from, so `compare` uses the
+shift figure only when a results file has it, and otherwise keeps the old cautious defaults.
+
+Sensitivity blocks: on a plate with an arm, moving the arm 3 mm so its root straddles a block edge used to change the
+headline region. With whole blocks per axis and a second cut half a block over, the add region stays on the arm root
+(x 0 to 24, z 24 or 36 to 48). Its share of the strain energy still moves with the cut (90% against 47%).

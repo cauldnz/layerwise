@@ -314,7 +314,10 @@ def test_case_with_board_springs_displacement_and_modal(tmp_path):
     r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; d = r["displacement"][0]; f = -d["force_N"][2]; x = r["strength"]["median"]["first_failure_N"] / r["applied_load_N"]
     assert 0 < f < 200 and r["reactions_N"]["bumpers"][2] == pytest.approx(f, rel=1e-3) and r["applied_load_N"] == pytest.approx(f, abs=0.01) and r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05)
     assert d["first_failure_mm"] == [None, None, pytest.approx(-0.2 * x, rel=1e-3)] and r["contact"]["force_N"] == pytest.approx(f, rel=1e-2)
-    assert r["parts"]["board"] == dict(mass_g=pytest.approx(0.65e-3 * 1200, abs=0.01), material="isotropic") and {h["part"] for h in r["hot_spots"]} <= {"foot", "board"}
+    assert r["parts"]["board"] == dict(mass_g=pytest.approx(0.65e-3 * 1200, abs=0.01), material="isotropic", fixture=True) and all(h["part"] == "foot" for h in r["hot_spots"])
+    assert r["fixtures"]["parts"] == ["board"] and r["mass_g"] == r["parts"]["foot"]["mass_g"] and all(q["part"] == "foot" for q in r["sensitivity"]["add"] + r["sensitivity"]["remove"])   # the board is there to load the foot
+    cs["parts"][1]["fixture"] = False; r2 = C.run(cs, str(tmp_path), log=lambda *x: None)[0]
+    assert "fixtures" not in r2 and r2["mass_g"] == pytest.approx(r["mass_g"] + r["parts"]["board"]["mass_g"], abs=0.02) and r2["sag_mm"] == r["sag_mm"]                                # the same solve, counted differently
     m = r["modal"]; hz = m["frequencies_Hz"]; assert len(hz) == 3 and hz == sorted(hz) and m["mass_kg"] == pytest.approx(7 + r["mass_g"] / 1000, abs=1e-3) and r["_modes"]["shapes"].shape[::2] == (3, 3)
     with pytest.raises(ValueError, match="fixed, push_only or spring"): C.run(dict(cs, supports=[dict(type="sprung", where=top)]), str(tmp_path), log=lambda *x: None)
 
@@ -434,3 +437,57 @@ def test_run_writes_setup_first_and_maps_look_at_the_profile(tmp_path):
     assert plot.thinnest([[0, 0, 0], [20, 10, 4]]) == "z" and plot.thinnest([[0, 0, 0], [3, 10, 40]]) == "x"
     c["view"] = "all"; (tmp_path / "case.json").write_text(json.dumps(c)); cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet", "--no-summary"])
     assert all((out / f"map_build_z_along_{v}.png").exists() for v in "xyz")
+
+# ---- compare and sensitivity: verdicts that follow the design, not the grid
+
+def _res(**over):
+    r = dict(build_axis="y", grid_mm=1.0, applied_load_N=100.0, mass_g=13.33, mass_source="grid", sag_mm=2.0, smooth_score_N=300.0, strength_to_weight_N_per_g=20.8, first_failure_N=277.0,
+             strength=dict(median=dict(first_failure_N=277.0)), mesh=dict(volume_cm3=10.0), hot_spots=[dict(at_mm=[8.4, 8.0, 32.4], kind="in-layer", share_of_peak=1.0), dict(at_mm=[8.4, -8.0, 32.4], kind="in-layer", share_of_peak=1.0)])
+    r.update(over); return r
+
+def test_compare_credits_a_lighter_part_on_the_same_grid():
+    from layerwise import compare as X
+    a = _res(); b = _res(mass_g=13.05, strength_to_weight_N_per_g=21.2, strength=dict(median=dict(first_failure_N=276.7)), mesh=dict(volume_cm3=9.79))
+    t = X.compare([a], [b]); assert "B lighter (CAD volume -2.1%" in t and "B is lighter with strength within noise: B is better per gram" in t     # issue #27: this read "Neither design is better"
+    assert "lighter" not in X.compare([a], [dict(b, grid_mm=1.25)]).split("WARNING")[0]                                                       # different grids: the sign is not reliable
+    assert "lighter" not in X.compare([a], [dict(b, mesh=dict(volume_cm3=10.2))])                                                               # volume up but grid mass down: no verdict
+
+def test_compare_takes_sliced_mass_as_exact():
+    from layerwise import compare as X
+    a = _res(mass_g=327.0, mass_source="gcode"); b = _res(mass_g=249.0, mass_source="gcode"); t = X.compare([a], [b])
+    row = [l for l in t.splitlines() if l.startswith("mass")][0]; assert "B better" in row and "0.5%" in row                                    # issue #19: this read "within grid noise"
+    assert "not judged" in X.compare([a], [_res(mass_g=249.0)])
+
+def test_compare_uses_grid_shift_when_grids_match():
+    from layerwise import compare as X
+    a = _res(grid_shift=dict(first_failure_N=0.01, mass_g=0.01)); b = _res(strength=dict(median=dict(first_failure_N=290.0))); t = X.compare([a], [b])
+    assert "B better" in [l for l in t.splitlines() if l.startswith("first failure")][0] and "grid_shift" in t                                 # +4.7% against a measured 1%, not the 10% default
+
+def test_compare_knows_a_mirror_twin_is_the_same_hot_spot():
+    from layerwise import compare as X
+    b = _res(hot_spots=[dict(at_mm=[7.6, -8.8, 33.0], kind="in-layer", share_of_peak=1.0)]); assert "same place" in X.compare([_res()], [b])   # issue #32: this read "moved 18 mm"
+    far = _res(hot_spots=[dict(at_mm=[40.0, 0.0, 5.0], kind="in-layer", share_of_peak=1.0)]); assert "moved" in X.compare([_res()], [far])
+
+def _tee(tmp_path, arm_z, **over):
+    """A plate on a wall with an arm sticking out, symmetric about y = 0."""
+    import trimesh
+    plate = trimesh.creation.box([6, 20, 60]); plate.apply_translation([3, 0, 30]); arm = trimesh.creation.box([64, 20, 8]); arm.apply_translation([38, 0, arm_z])
+    m = trimesh.boolean.union([plate, arm]); m.export(tmp_path / "tee.stl")
+    c = dict(mesh="tee.stl", h=2.0, build_axis="z", supports=[dict(type="fixed", where=dict(plane=dict(axis="x", at="min")))],       # built along z, the print is symmetric about y = 0 too
+             loads=[dict(force=[0, 0, -50], where=dict(all=[dict(plane=dict(axis="z", at=arm_z + 4)), dict(box=dict(min=[27, -11, 0], max=[41, 11, 99]))]))]); c.update(over); return c
+
+def test_sensitivity_blocks_are_symmetric_and_whole(tmp_path):
+    from layerwise import case as C
+    r = C.run(_tee(tmp_path, 40.0), str(tmp_path), log=lambda *a: None)[0]; s = r["sensitivity"]; blocks = r["_fields"]["blocks"]
+    assert s["block_mm"][1] == 10.0 and len(s["block_mm"]) == 3                                      # the 20 mm width is two blocks of 10, not 12 + 8
+    by = {}
+    for q in blocks: by.setdefault((q["box_mm"][0][0], q["box_mm"][0][2]), []).append(q["mass_g"])
+    assert all(len(v) == 2 and v[0] == pytest.approx(v[1], rel=1e-6) for v in by.values())            # mirror-image blocks weigh the same
+    assert s["add"] and "unstable" in s and all(q["box_mm"][0][0] < 20 for q in s["add"])             # add at the arm root
+
+def test_keep_regions_are_never_offered_for_removal(tmp_path):
+    from layerwise import case as C
+    c = _tee(tmp_path, 40.0); r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; tip = lambda r: [q for q in r["sensitivity"]["remove"] if q["box_mm"][1][0] > 60]
+    assert tip(r)                                                                                     # the arm beyond the load carries nothing in this load case
+    c["keep"] = [dict(box=dict(min=[60, -11, 30], max=[71, 11, 50]))]; r = C.run(c, str(tmp_path), log=lambda *a: None)[0]
+    assert not tip(r) and any(q.get("kept") for q in r["_fields"]["blocks"]) and r["groups"][-1]["kind"] == "keep"
