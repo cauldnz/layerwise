@@ -100,7 +100,17 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
     return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
-def run(case, base=".", log=print, cache=None):
+def placement(M, m, extra):
+    """Where a support or load landed, in words an agent can check without the picture: how many nodes, their centre and
+    extent, the area they stand for, and which faces of the part's bounding box they lie on."""
+    X = M.X[m]; lo, hi = M.X[M.surf].min(0), M.X[M.surf].max(0); tol = 0.51 * M.h
+    faces = [f"{'xyz'[a]} {side}" for a in range(3) for side, v in (("min", lo[a]), ("max", hi[a])) if (np.abs(X[:, a] - v) <= tol).any()]
+    return dict(extra, nodes=int(m.sum()), area_mm2=round(float((m & M.surf).sum() * M.h ** 2), 1), centre_mm=[round(float(v), 2) for v in X.mean(0)],
+                box_mm=[[round(float(v), 2) for v in X.min(0)], [round(float(v), 2) for v in X.max(0)]], on_faces=faces, _at=X)
+
+def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None):
+    """dry_run: stop once the supports and loads are placed on the first build orientation, and return their placement
+    (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve."""
     check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
@@ -119,12 +129,13 @@ def run(case, base=".", log=print, cache=None):
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = cache or os.environ.get("LAYERWISE_CACHE") or os.path.join(base, "results", "cache")
-    if "gcode" in case: builds = ["z"]
+    if dry_run: want = None; builds = builds[:1]
+    if "gcode" in case and not dry_run: builds = ["z"]
     elif want and ("parts" in case or not fea.core_path() or not slicer.find()):
         log("not slicing (" + ("several parts" if "parts" in case else "needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
         solid, lo, pr = est; sliced = None
-        if "gcode" in case: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
+        if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
         elif want: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
@@ -133,18 +144,20 @@ def run(case, base=".", log=print, cache=None):
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
                       parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
-        fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []
+        fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
-            if s["type"] == "fixed": fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
+            if s["type"] == "fixed": shown.append(placement(M, m, dict(name=s.get("name", f"fixed {len(groups) + 1}"), kind="fixed", holds=s.get("dofs", "xyz")))); fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
                 if contact is not None: raise ValueError("this case has two push_only supports and only one plane is supported so far (issue #35). Model the other bearing as a second part with contact, or hold it with a fixed support.")
                 p = s["where"]["plane"]; a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
                 cd = 3 * np.nonzero(m)[0] + a; contact = (cd, sgn, cd[:0]); groups.append((s.get("name", "push_only"), [cd], p["axis"]))
+                shown.append(placement(M, m, dict(name=s.get("name", "push_only"), kind="push_only", pushes=("+" if sgn > 0 else "-") + p["axis"])))
             elif s["type"] == "spring":                                      # k: N/mm to ground per axis, shared equally between the nodes
                 ax = [d for d in range(3) if s["k"][d]]; dl = [3 * np.nonzero(m)[0] + d for d in ax]; groups.append((s.get("name", f"spring {len(groups) + 1}"), dl, "".join("xyz"[d] for d in ax)))
                 for d, q in zip(ax, dl): spring[q] += s["k"][d] / m.sum()
+                shown.append(placement(M, m, dict(name=groups[-1][0], kind="spring", k_N_per_mm=[float(v) for v in s["k"]])))
             else: raise ValueError(f"support type {s['type']!r}: use fixed, push_only or spring")
         F = np.zeros(nd); total = np.zeros(3); lm = np.zeros(M.nn, bool)
         for L in case["loads"]:
@@ -153,9 +166,13 @@ def run(case, base=".", log=print, cache=None):
             if "displacement" in L:                                          # the region is moved this far; null leaves a direction free
                 ax = [d for d in range(3) if L["displacement"][d] is not None]; dl = [3 * np.nonzero(m)[0] + d for d in ax]; fixed += dl
                 for d, q in zip(ax, dl): ubar[q] = L["displacement"][d]
-                moved.append(L); groups.append((L.get("name", f"displacement {len(moved)}"), dl, "".join("xyz"[d] for d in ax))); continue
-            f = np.array(L["force"], float); total += f
+                moved.append(L); groups.append((L.get("name", f"displacement {len(moved)}"), dl, "".join("xyz"[d] for d in ax)))
+                shown.append(placement(M, m, dict(name=groups[-1][0], kind="displacement", displacement_mm=L["displacement"]))); continue
+            f = np.array(L["force"], float); total += f; shown.append(placement(M, m, dict(name=L.get("name", f"load {sum(q['kind'] == 'force' for q in shown) + 1}"), kind="force", force_N=[float(v) for v in f])))
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
+        setup = dict(build_axis=b, grid_mm=h, groups=shown, solid=M.X[M.surf], bounds=[M.X[M.surf].min(0), M.X[M.surf].max(0)], exclude_radius=float(case.get("exclude_radius", 2.5)))
+        if on_setup and b == builds[0]: on_setup(setup)
+        if dry_run: return [dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), groups=[{k: v for k, v in q.items() if k != "_at"} for q in shown], _setup=setup)]
         md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
         if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
         u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal)
@@ -180,6 +197,7 @@ def run(case, base=".", log=print, cache=None):
             v = [0.0, 0.0, 0.0]
             for d, ax in zip(dl, axes): d = d[~seen[d]]; v[AX[ax]] = round(float(M.R[d].sum()), 1); seen[d] = True
             res["reactions_N"][name] = v
+        res["groups"] = [{k: v for k, v in q.items() if k != "_at"} for q in shown]
         res["reactions_N"]["balance_check"] = [round(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + applied[k]), 2) for k in range(3)]
         def at(m, level):                                                    # a custom dict has one level
             try: return materials.material(m["family"], level=level) if "family" in m else m
@@ -213,5 +231,5 @@ def run(case, base=".", log=print, cache=None):
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
         res["seconds"] = round(time.time() - t0, 1); res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
         if sliced: res["gcode"] = sliced["gcode"]
-        res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks); out.append(res)
+        res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks, setup=setup); out.append(res)
     return out
