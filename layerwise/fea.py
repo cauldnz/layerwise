@@ -7,10 +7,11 @@
 3. Two strength checks per shell element: in-layer (largest in-layer principal tension / Xt) and between layers
    (sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2)).
 4. Linear eigenvalue buckling about a solved load case.
-Hex8 elements on a regular grid, AMG-preconditioned CG, push-only supports by active set.
+Hex8 elements on a regular grid, multigrid-preconditioned CG, push-only supports by active set. The solve runs in the
+Rust core (core/, all cores) when it has been built, and in pyamg otherwise: same answers, see validation/.
 The material is a dict from materials.material(family, level), with a source for every number.
 """
-import math, time, numpy as np, scipy.sparse as sp, scipy.sparse.linalg as sla, scipy.ndimage as ndi, pyamg
+import json, math, os, subprocess, tempfile, time, numpy as np, scipy.sparse as sp, scipy.sparse.linalg as sla, scipy.ndimage as ndi
 
 OFF = np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]])
 XI = 2.0 * OFF - 1
@@ -27,6 +28,12 @@ def resolve_material(mat=None):
     missing = [k for k in REQUIRED if k not in mat]
     if missing: raise ValueError(f"material dict lacks {missing}; build it with materials.material()")
     return mat
+
+
+def core_path():
+    """The Rust solver binary, if built: $LAYERWISE_CORE, or core/target/release next to the package."""
+    p = os.environ.get("LAYERWISE_CORE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "target", "release", "layerwise-core")
+    return p if p != "off" and os.path.exists(p) else None
 
 
 PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
@@ -96,17 +103,44 @@ class Model:
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
         gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k
         en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1)
-        used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn
+        used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn; self.used = used
         ii = used // ((n[1] + 1) * (n[2] + 1)); jj = (used // (n[2] + 1)) % (n[1] + 1); kk = used % (n[2] + 1)
         self.X = self.lo + h * np.stack([ii, jj, kk], 1)
-        self.D = D_matrix(mat, build); K0 = Ke(self.D, h)
+        self.D = D_matrix(mat, build); self.K0 = Ke(self.D, h); self._K = None
         self.scale = np.where(self.shell[ei, ej, ek], 1.0, pr["infill_E"])
         dofs = (3 * self.en[:, :, None] + np.arange(3)).reshape(ne, 24); self.dofs = dofs
-        rows = np.repeat(dofs, 24, 1).ravel(); cols = np.tile(dofs, (1, 24)).ravel()
-        self.K = sp.csr_matrix(((self.scale[:, None] * K0.ravel()[None]).ravel(), (rows, cols)), shape=(3 * nn, 3 * nn))
         self.surf = np.bincount(self.en.ravel(), minlength=nn) < 8
         self.ec = self.lo + h * (np.stack([ei, ej, ek], 1) + 0.5)
         log(f"  {ne} elements, {nn} nodes, shell {self.shell.sum() / solid.sum():.0%}, mass {self.mass:.1f} g, {time.time() - t0:.0f}s")
+
+    @property
+    def K(self):
+        """Assembled stiffness matrix: built on first use (the pyamg path and buckling need it, the Rust core does not)."""
+        if self._K is None:
+            rows = np.repeat(self.dofs, 24, 1).ravel(); cols = np.tile(self.dofs, (1, 24)).ravel(); nd = 3 * self.nn
+            self._K = sp.csr_matrix(((self.scale[:, None] * self.K0.ravel()[None]).ravel(), (rows, cols)), shape=(nd, nd))
+        return self._K
+
+    def _solve_core(self, exe, fixed, F, contact, tol):
+        """Hand the solve to the Rust core: a class per cell (1 shell, 2 infill), one element matrix per class."""
+        n = self.n; nfull = 3 * int(np.prod(n + 1)); dmap = (3 * self.used[:, None] + np.arange(3)).ravel(); t0 = time.time()
+        cls = self.solid.astype(np.uint8); cls[self.solid & ~self.shell] = 2; soft = self.scale[self.scale != 1.0]
+        ke = np.stack([self.K0, (soft[0] if len(soft) else 1.0) * self.K0])
+        fx = np.zeros(nfull, np.uint8); fx[dmap[np.asarray(fixed, int)]] = 1; Ff = np.zeros(nfull); Ff[dmap] = F
+        cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); sgn = float(contact[1]) if contact is not None else 0.0
+        with tempfile.TemporaryDirectory() as d:
+            pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
+            with open(pin, "wb") as f:
+                f.write(b"LWS1" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0], "<u4").tobytes() + np.array([tol, sgn], "<f8").tobytes())
+                f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes())
+            run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
+            if run.returncode != 0: raise RuntimeError("layerwise-core failed: " + run.stderr[-500:])
+            raw = np.fromfile(pout, np.uint8)
+        info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:][dmap].astype(bool)
+        for q in info["passes"]: self.log(f"    core pass {q['pass']}: {q['held']} held, release {q['release']}, add {q['add']}, cg {q['cg']} its, {q['setup_s'] + q['solve_s']:.1f}s")
+        self.core_info = info; held = act.copy(); held[np.asarray(fixed, int)] = True
+        self.u, self.act, self.R, self.held = u, act, R, held; self.log(f"    core: {info['cg_total']} cg its on {info['threads']} threads, {time.time() - t0:.1f}s")
+        return u
 
     def _rigid_modes(self):
         """The six rigid-body motions, as the near-nullspace for the multigrid preconditioner (about 15x fewer CG steps)."""
@@ -119,6 +153,9 @@ class Model:
     def solve(self, fixed, F, contact=None, tol=1e-7):
         """fixed: dof ids held at 0. contact: (candidate dof ids, sign, start ids): the support can only push the part
         in direction sign (active set: release where the support would pull, add where the part penetrates)."""
+        exe = core_path()
+        if exe: return self._solve_core(exe, fixed, F, contact, tol)
+        import pyamg
         nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd)
         if contact is not None: cd, sgn, start = contact; act[start] = True
         for it in range(40):
@@ -146,33 +183,30 @@ class Model:
         isshell = self.scale == 1.0
         return dict(sig=sig, fi_in=np.where(isshell, fi_in, 0), fi_il=np.where(isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)
 
-    def buckling(self, u=None, k=6, sigma=3.0):
+    def buckling(self, u=None, k=4, sigma=None):
         """Linear (eigenvalue) buckling about the solved state: smallest factor f > 0 with (K + f Kg) x = 0, where Kg
-        is the geometric stiffness from the element stresses of the last solve. Supports as in that solve (contact
-        patch held). Buckling load = f x applied load. Hex8 elements are too stiff in bending when a member is only a
-        few elements thick, so the factor is an upper bound: see the Euler column check in validate_buckling.py."""
-        u = self.u if u is None else u; h = self.h; ne = len(self.en)
-        sig = ((u[self.dofs] @ B_at((0, 0, 0), h).T) @ self.D.T) * self.scale[:, None]
-        g = 1 / math.sqrt(3); G = np.zeros((3, 3, 8, 8))
+        is the geometric stiffness from the stresses of the last solve, taken at each element's eight integration
+        points. Supports as in that solve (contact patch held). Buckling load = f x applied load. The lowest mode is
+        found directly (largest eigenvalue of -Kg x = (1/f) K x), so no starting guess is needed; `sigma` is ignored.
+        Hex8 elements are too stiff in bending when a member is only a few elements thick, so the factor is an upper
+        bound: see the Euler column check in tests and validation/."""
+        u = self.u if u is None else u; h = self.h; ne = len(self.en); g = 1 / math.sqrt(3); ue = u[self.dofs]; kg = np.zeros((ne, 8, 8))
         for a in (-g, g):
             for b in (-g, g):
                 for c in (-g, g):
-                    dN = np.zeros((8, 3))
+                    sig = ((ue @ B_at((a, b, c), h).T) @ self.D.T) * self.scale[:, None]; dN = np.zeros((8, 3))
                     for i in range(8):
                         for d in range(3):
                             o = [1 + XI[i, m] * (a, b, c)[m] for m in range(3)]; o[d] = XI[i, d]; dN[i, d] = o[0] * o[1] * o[2] / 8
-                    dN *= 2 / h
-                    for i in range(3):
-                        for j in range(3): G[i, j] += np.outer(dN[:, i], dN[:, j]) * (h / 2) ** 3
-        S = np.zeros((ne, 3, 3)); S[:, 0, 0], S[:, 1, 1], S[:, 2, 2] = sig[:, 0], sig[:, 1], sig[:, 2]
-        S[:, 0, 1] = S[:, 1, 0] = sig[:, 3]; S[:, 1, 2] = S[:, 2, 1] = sig[:, 4]; S[:, 0, 2] = S[:, 2, 0] = sig[:, 5]
-        kg = np.einsum("eij,ijab->eab", S, G)                                  # ne x 8 x 8, same for each displacement component
+                    dN *= 2 / h; S = np.zeros((ne, 3, 3)); S[:, 0, 0], S[:, 1, 1], S[:, 2, 2] = sig[:, 0], sig[:, 1], sig[:, 2]
+                    S[:, 0, 1] = S[:, 1, 0] = sig[:, 3]; S[:, 1, 2] = S[:, 2, 1] = sig[:, 4]; S[:, 0, 2] = S[:, 2, 0] = sig[:, 5]
+                    kg += np.einsum("eij,ai,bj->eab", S, dN, dN) * (h / 2) ** 3     # ne x 8 x 8, same for each displacement component
         rows = np.concatenate([(3 * self.en[:, :, None] + d + 0 * self.en[:, None, :]).ravel() for d in range(3)])
         cols = np.concatenate([(3 * self.en[:, None, :] + d + 0 * self.en[:, :, None]).ravel() for d in range(3)])
         Kg = sp.csr_matrix((np.tile(kg.ravel(), 3), (rows, cols)), shape=self.K.shape)
-        free = np.nonzero(~self.held)[0]; Kf = self.K[free][:, free].tocsc(); Kgf = Kg[free][:, free].tocsc()
-        w, v = sla.eigsh(Kf, k=k, M=-Kgf, sigma=sigma, mode="buckling", which="LM")
-        pos = w[w > 1e-6]; f = float(pos.min()) if len(pos) else float("inf")
+        free = np.nonzero(~self.held)[0]; Kf = self.K[free][:, free].tocsc(); Kgf = Kg[free][:, free].tocsc(); lu = sla.splu(Kf)
+        w, v = sla.eigsh(-Kgf, k=k, M=Kf, Minv=sla.LinearOperator(Kf.shape, matvec=lu.solve), which="LA")
+        top = int(np.argmax(w)); f = 1.0 / float(w[top]) if w[top] > 1e-12 else float("inf")
         mode = np.zeros(3 * self.nn)
-        if len(pos): mode[free] = v[:, int(np.argmin(np.where(w > 1e-6, w, np.inf)))]
+        if np.isfinite(f): mode[free] = v[:, top]
         return f, mode

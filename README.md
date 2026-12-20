@@ -22,7 +22,8 @@ build z: 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
-leg. That takes about a minute. `layerwise inspect` shows a mesh's bounds and screw holes before you
+leg. That takes about a minute, or about 13 seconds with the optional Rust solver core
+(`cd core && cargo build --release`; same answers, uses every core). `layerwise inspect` shows a mesh's bounds and screw holes before you
 write a case, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
 real CC BY models to try it on.
 
@@ -37,6 +38,8 @@ real CC BY models to try it on.
 
 ## How it is checked
 
+- Against CalculiX, an established FEA code: identical answers on the same mesh, and within the mesh-to-mesh spread
+  on an independent tetrahedral mesh. Details in [validation/](validation/).
 - Buckling agrees with Euler's column formula within 3 to 12%, depending on grid size.
 - Predicted mass was within 0 to 4 g of the designers' slicers on seven published brackets.
 - A bar pulled along and across its layers fails at the two input strengths.

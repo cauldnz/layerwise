@@ -83,7 +83,7 @@ def run(case, base=".", log=print):
         med = res["strength"]["median"]; res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)
         if case.get("buckling"):
-            try: f, _ = M.buckling(sigma=float(case.get("buckling_guess", 5.0))); res["buckling_N"] = round(f * P, 1)
+            try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
         res["seconds"] = round(time.time() - t0, 1); res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
         res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm]); out.append(res)

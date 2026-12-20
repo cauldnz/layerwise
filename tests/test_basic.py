@@ -53,3 +53,19 @@ def test_grid_volume_matches_mesh_and_forces_balance():
     cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y")
     r = C.run(cs, here, log=lambda *a: None)[0]["reactions_N"]
     assert r["balance_check"] == pytest.approx([0, 0, 0], abs=0.5) and r["wall screw"][2] == pytest.approx(100, abs=0.5) and r["wall"][0] < 0 < r["wall screw"][0]
+
+def test_rust_core_matches_python(monkeypatch):
+    if fea.core_path() is None: pytest.skip("Rust core not built (cd core && cargo build --release)")
+    s = np.zeros((20, 8, 20), bool); s[-4:] = True; s[:, :, -4:] = True
+    M = fea.Model(s, (0, 0, 0), 1.0, 1, sym_y=False, log=lambda *a: None); X = M.X
+    wall = X[:, 0] > 19.99; screw = wall & (X[:, 2] < 8) & (X[:, 2] > 3); load = (X[:, 2] > 19.99) & (X[:, 0] < 4)
+    fixed = np.concatenate([3 * np.nonzero(screw)[0] + d for d in range(3)]); cd = 3 * np.nonzero(wall)[0]; F = np.zeros(3 * M.nn); F[3 * np.nonzero(load)[0] + 2] = -1.0
+    u = M.solve(fixed, F, contact=(cd, -1.0, cd[:0]), tol=1e-10).copy(); act = M.act.copy(); R = M.R.copy()
+    monkeypatch.setenv("LAYERWISE_CORE", "off"); u2 = M.solve(fixed, F, contact=(cd, -1.0, cd[:0]), tol=1e-10)
+    assert np.abs(u - u2).max() < 1e-7 * np.abs(u2).max() and (act == M.act).all() and np.abs(R - M.R).max() < 1e-5
+
+def test_buckling_needs_no_guess():
+    s = np.ones((3, 5, 40), bool); M = fea.Model(s, (0, 0, 0), 1.0, 2, solid_print=True, sym_y=False, log=lambda *a: None)
+    z = M.X[:, 2]; base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]
+    F = np.zeros(3 * M.nn); F[3 * top + 2] = -1.0 / len(top); M.solve(np.concatenate([3 * base + d for d in range(3)]), F)
+    assert M.buckling()[0] == pytest.approx(M.buckling(sigma=500.0)[0], rel=1e-9)

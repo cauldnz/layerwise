@@ -13,7 +13,8 @@ them), and which way up should it be printed.
 
 ```
 pip install -e .            # from this repo; needs Python 3.10+
-python -m pytest -q         # 4 checks, about a second
+(cd core && cargo build --release)   # optional: Rust solver core, 4 to 7 times faster, same answers
+python -m pytest -q         # quick checks, a few seconds
 ```
 
 ## Workflow
