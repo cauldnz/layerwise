@@ -108,14 +108,22 @@ class Model:
         self.ec = self.lo + h * (np.stack([ei, ej, ek], 1) + 0.5)
         log(f"  {ne} elements, {nn} nodes, shell {self.shell.sum() / solid.sum():.0%}, mass {self.mass:.1f} g, {time.time() - t0:.0f}s")
 
+    def _rigid_modes(self):
+        """The six rigid-body motions, as the near-nullspace for the multigrid preconditioner (about 15x fewer CG steps)."""
+        if getattr(self, "_rbm", None) is None:
+            x, y, z = self.X.T; B = np.zeros((3 * self.nn, 6))
+            for d in range(3): B[d::3, d] = 1
+            B[0::3, 3] = -y; B[1::3, 3] = x; B[1::3, 4] = -z; B[2::3, 4] = y; B[0::3, 5] = z; B[2::3, 5] = -x; self._rbm = B
+        return self._rbm
+
     def solve(self, fixed, F, contact=None, tol=1e-7):
         """fixed: dof ids held at 0. contact: (candidate dof ids, sign, start ids): the support can only push the part
         in direction sign (active set: release where the support would pull, add where the part penetrates)."""
         nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd)
         if contact is not None: cd, sgn, start = contact; act[start] = True
-        for it in range(10):
+        for it in range(40):
             held = act.copy(); held[fixed] = True; free = np.nonzero(~held)[0]
-            Kff = self.K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, max_coarse=500)
+            Kff = self.K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, B=self._rigid_modes()[free], max_coarse=500, coarse_solver="splu")
             res = []; uf = ml.solve(F[free], x0=u[free], tol=tol, accel="cg", maxiter=1500, residuals=res)
             u = np.zeros(nd); u[free] = uf
             if contact is None: break

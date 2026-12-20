@@ -1,11 +1,16 @@
-"""layerwise run case.json [--out DIR]   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre]   |   layerwise run case.json [--out DIR]   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true")
+    i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default="0"); i.add_argument("--recentre", action="store_true")
     m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
     a = ap.parse_args(argv)
+    if a.cmd == "inspect":
+        from .inspect import inspect
+        png = os.path.splitext(a.mesh)[0] + "_views.png"; info = inspect(a.mesh, int(a.object) if a.object.isdigit() else a.object, a.recentre, png)
+        print(json.dumps(info, indent=1)); print("views:", png); return 0
     if a.cmd == "materials":
         from . import materials
         if a.action == "list": print("\n".join(sorted(materials._table())))

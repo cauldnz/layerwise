@@ -27,3 +27,18 @@ def test_euler_column():
     z = M.X[:, 2]; base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]
     F = np.zeros(3 * M.nn); F[3 * top + 2] = -1.0 / len(top); M.solve(np.concatenate([3 * base + d for d in range(3)]), F)
     f, _ = M.buckling(sigma=20.0); assert 1.0 < f / euler < 1.15
+
+def test_3mf_and_inspect(tmp_path):
+    import zipfile, json, trimesh
+    from layerwise.voxelise import load
+    from layerwise.inspect import inspect
+    b = trimesh.creation.box([20, 10, 6]); hole = trimesh.creation.cylinder(2.5, 20); m = trimesh.boolean.difference([b, hole])
+    v = "".join(f'<vertex x="{p[0]}" y="{p[1]}" z="{p[2]}"/>' for p in m.vertices); t = "".join(f'<triangle v1="{f[0]}" v2="{f[1]}" v3="{f[2]}"/>' for f in m.faces)
+    model = f'<model><resources><object id="1" type="model"><mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh></object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 50 3"/></build></model>'
+    p = tmp_path / "part.3mf"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("3D/3dmodel.model", model); z.writestr("Metadata/project_settings.config", json.dumps({"wall_loops": "3", "sparse_infill_density": "20%", "layer_height": "0.24", "line_width": "0.42"}))
+    mesh, info = load(str(p)); assert np.allclose(mesh.bounds, [[90, 45, 0], [110, 55, 6]], atol=1e-6) and info["print"]["walls"] == 3 and info["print"]["infill"] == pytest.approx(0.2)
+    mesh, info = load(str(p), recentre=True); assert np.allclose(mesh.bounds[0], 0) and info["moved_by"] == [-90.0, -45.0, 0.0]
+    i = inspect(str(p), recentre=True); h = [q for q in i["holes"] if q["axis"] == "z"]
+    assert len(h) == 2 and h[0]["center"][:2] == pytest.approx([10, 5], abs=0.3) and h[0]["diameter_mm"] == pytest.approx(5.0, abs=0.6)
