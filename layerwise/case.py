@@ -62,7 +62,8 @@ def run(case, base=".", log=print):
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
-    log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
+    rate = 12000 if fea.core_path() else 850                                 # elements per second: Rust core, or the Python solver
+    log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / rate / 5) * 5)} s per orientation" + ("; buckling adds several times that" if case.get("buckling") else "") + ("; consider a larger h" if ne > 150000 else ""))
     material = lambda f: materials.material(f) if isinstance(f, str) else f
     mat = material(case.get("material", "PETG")); cp = case.get("print", {})
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
