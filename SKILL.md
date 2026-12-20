@@ -136,6 +136,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
   because a rigid support makes the stress there unreal.
 - `"buckling": true` adds the load at which a thin member bows out.
+- `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
+  sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
 - `"view": "z"` sets the axis the stress maps look along. The default is the axis the part is thinnest in, so the
   profile shows; `"all"` also writes one map along each axis.
 - **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":
@@ -144,10 +146,14 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
   A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures) and `"print"`
   settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
+- **A fixture** is a part that is there to load or hold the printed parts and is not being designed: a glass panel,
+  a board, a pin. `"fixture": true` on a part leaves it out of `mass_g`, strength per gram, the strength check, hot
+  spots, idle share and the add/remove regions; it is still solved and still pushes on its neighbours. The result
+  lists it under `fixtures`.
 - **A part that is not printed** (a board, a steel pin): give it `"material": {"isotropic": true, "E": 2500, "nu": 0.3,
   "rho": 0.65}` (MPa, g/cm3). It is solid and the same in every direction. No such materials ship: use the user's
-  figures. It is left out of the strength check unless the dict has `"strength"` (MPa); then its largest principal
-  tension is checked against that and shows as `in-layer`.
+  figures. It is a fixture unless the part says `"fixture": false`. With that and `"strength"` (MPa) in the dict, its
+  largest principal tension is checked against that and shows as `in-layer`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
   between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
 - **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
@@ -190,16 +196,25 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `idle_share_of_shell`: the share of solid plastic working at under a tenth of the peak. High means mass to remove.
 - `smooth_score_N`: a strength score averaged over the whole part. It moves smoothly with small design changes where
   `first_failure_N` can jump, so use it to tell whether a small change helped. It is not a failure load.
-- `sensitivity`: where to change the part next, on a coarse grid of blocks (`block_mm`, a sixth of the longest side
-  unless the case sets it). `add` lists the regions where a gram buys the most: each has its box in mesh coordinates,
+- `sensitivity`: where to change the part next, on a coarse grid of blocks (about `block_mm`, a sixth of the longest
+  side unless the case sets it; each axis is cut into whole equal blocks, so the result lists three sizes). `add` lists the regions where a gram buys the most: each has its box in mesh coordinates,
   part, plastic mass, share of the strain energy, `energy_per_mass` (1 = the part's average) and `peak_utilisation`
   (1 = at the limit at the first-failure load). `remove` lists regions under a quarter on both that hold no support
-  or load: thin or hollow these. The maps draw both, and `sensitivity_build_<axis>.json` has every block. Plastic in
+  or load: thin or hollow these. The maps draw both, and `sensitivity_build_<axis>.json` has every block. The sums are
+  made twice, the second time with the blocks moved half a block; a region only one of the two finds is listed under
+  `unstable`, not as advice. The place is firm; the box edges and the energy share still depend on the blocks. Plastic in
   neither list is doing average work: adding there costs mass for little, cutting there costs strength.
-- `grid_spread`: only after `layerwise run case.json --grid-spread`, which runs the case again on a grid 1.25 times
-  coarser and records how far each number moved, as a fraction. `layerwise compare` uses it as the noise floor, else
-  its own stated defaults. It is a cautious floor: two designs on one grid share most of that error. Mass in
-  particular moves 13 to 26% between grids on the example, so judge a mass change by its sign.
+- `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
+  grid moved a quarter of a cell and records how far each number moved, as a fraction. This is the noise that matters
+  when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
+  of a design. A part with flat faces lined up with the grid barely moves (the L-bracket: 0.1% on mass, up to 2% on
+  first failure); curved parts move more (2 to 6% on mass, up to 3% on first failure, 4 to 11% on sag). Not for
+  sliced runs, whose grid comes from the G-code.
+- `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
+  between two grid sizes, a cautious floor that `compare` falls back to.
+- How `compare` judges mass: from G-code (`mass_source: gcode` on both) it is exact to 0.5%. From the grid at one
+  `h`, B is called lighter when both its grid mass and its CAD volume went down, whatever the noise figure says, and
+  "lighter with strength within noise" is reported as better per gram.
 - `contact`: how many face pairs ended up touching, and the force across them.
 
 The numbers are for ranking designs and finding the next change, not for rating a part. Change one thing, rerun at

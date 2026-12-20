@@ -1,4 +1,4 @@
-"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
 import sys, os, json, argparse
 
 def main(argv=None):
@@ -6,6 +6,7 @@ def main(argv=None):
     r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
+    r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: the noise floor for comparing two designs on one grid size")
     c = sub.add_parser("compare"); c.add_argument("a"); c.add_argument("b")
     e = sub.add_parser("expand"); e.add_argument("case")
     i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
@@ -47,6 +48,10 @@ def main(argv=None):
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
     if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
         for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None, cache=cache)): r["grid_spread"] = X.spread(r, r2)
+    if a.grid_shift:                                                         # the same grid size, moved a quarter of a cell: what two designs compared at one h actually share
+        if any("gcode" in r for r in res): print("--grid-shift skipped: a sliced run takes its grid from the G-code. Sliced mass is exact; use --grid-spread for the rest.")
+        else:
+            for r, r2 in zip(res, C.run(case, base, log=lambda *x: None, cache=cache, shift=0.25)): r["grid_shift"] = {k: v for k, v in X.spread(r, r2).items() if k != "h_mm"}
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in [] if a.no_summary else res:
         s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "

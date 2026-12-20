@@ -1,6 +1,9 @@
 """Compare two designs under the same load case, build orientation by build orientation, and say which differences
-are larger than grid noise. Noise per metric is the `grid_spread` recorded in either results file (the same case run
-at two grid sizes, `layerwise run --grid-spread`), else DEFAULT."""
+are larger than grid noise. Two designs on one grid size share most of their grid error, so the noise used is, in order:
+`grid_shift` from either results file (the same case rerun at the same h with the grid moved a quarter of a cell,
+`layerwise run --grid-shift`) when both runs share h; else `grid_spread` (the case at two grid sizes, `--grid-spread`);
+else DEFAULT. Mass is special. From G-code it is exact. From the grid its size is noisy but the CAD volume is exact,
+so on one grid size a mass change is judged by the sign of the volume change."""
 import json, os, numpy as np
 
 # metric, label, +1 if higher is better, default noise. The defaults are the example L-bracket's largest spread over its three build orientations
@@ -28,26 +31,48 @@ def results(path, log=print):
     if not os.path.exists(rj) or os.path.getmtime(rj) < os.path.getmtime(path): log(f"running {path}"); cli.main(["run", path, "--out", out, "--quiet", "--no-summary"])
     return json.load(open(rj))
 
+SLICED_MASS = 0.005                                                           # a slicer's own rounding of filament used
+
+def _spot(a, b, h):
+    """Has the hot spot moved? B's top spot against every spot of A that is as good as its top one (a symmetric part
+    has twins, and which twin comes first is chance). Returns (same place, distance, A's matching spot)."""
+    top = b[0]; cands = [q for q in a if q.get("share_of_peak", 1.0) >= 0.95 and q["kind"] == top["kind"]] or a[:1]
+    d, q = min(((float(np.linalg.norm(np.subtract(q["at_mm"], top["at_mm"]))), q) for q in cands), key=lambda t: t[0])
+    return d < max(5.0, 4 * h) and q["kind"] == top["kind"], d, q
+
 def compare(A, B):
     """A, B: lists of per-orientation results. Returns the text."""
     out = []; B = {r["build_axis"]: r for r in B}
     for a in A:
         b = B.get(a["build_axis"])
         if b is None: continue
-        ma, mb = metrics(a), metrics(b); mb["sag_mm"] *= a["applied_load_N"] / max(b["applied_load_N"], 1e-12); ga, gb = a.get("grid_spread", {}), b.get("grid_spread", {})
-        rows = [("build " + a["build_axis"], "A", "B", "change", "noise", "verdict")]; better = {"A": [], "B": [], "same": []}
+        ma, mb = metrics(a), metrics(b); mb["sag_mm"] *= a["applied_load_N"] / max(b["applied_load_N"], 1e-12); same_h = a["grid_mm"] == b["grid_mm"]
+        shift = {k: max(a.get("grid_shift", {}).get(k, 0), b.get("grid_shift", {}).get(k, 0)) for k in {**a.get("grid_shift", {}), **b.get("grid_shift", {})} if k != "h_mm"} if same_h else {}
+        ga, gb = a.get("grid_spread", {}), b.get("grid_spread", {}); sliced = [r.get("mass_source", "gcode" if "gcode" in r else "grid") == "gcode" for r in (a, b)]
+        va, vb = a.get("mesh", {}).get("volume_cm3"), b.get("mesh", {}).get("volume_cm3"); notes = []
+        rows = [("build " + a["build_axis"], "A", "B", "change", "noise", "verdict")]; better = {"A": [], "B": [], "same": []}; lighter = None
         for k, label, sign, dflt in METRICS:
             if k not in ma or k not in mb: continue
-            noise = max(ga.get(k, 0), gb.get(k, 0)) if k in ga or k in gb else dflt; ch = (mb[k] - ma[k]) / max(abs(ma[k]), 1e-12)
-            who = "same" if abs(ch) <= noise else "B" if ch * sign > 0 else "A"; better[who].append(label.split(",")[0])
-            rows.append((label, f"{ma[k]:g}", f"{mb[k]:g}", f"{ch:+.1%}", f"{noise:.0%}", "within grid noise" if who == "same" else who + " better"))
+            noise = shift[k] if k in shift else max(ga.get(k, 0), gb.get(k, 0)) if k in ga or k in gb else dflt; ch = (mb[k] - ma[k]) / max(abs(ma[k]), 1e-12); verdict = None
+            if k == "mass_g":
+                if all(sliced): noise = SLICED_MASS
+                elif any(sliced): verdict = "not judged: one mass is from G-code, the other from the grid"; who = "same"
+                elif same_h and va and vb and abs(vb - va) > 5e-4 * va and (vb - va) * ch > 0:          # same grid: the sign is reliable, and the CAD volume confirms it
+                    who = "B" if ch < 0 else "A"; verdict = f"{who} lighter (CAD volume {(vb - va) / va:+.1%}; the sign is reliable, the size is not)"
+            if k == "strength_to_weight_N_per_g" and all(sliced): noise = max(shift.get("first_failure_N", 0), ga.get("first_failure_N", 0), gb.get("first_failure_N", 0)) or DEFAULT["first_failure_N"]
+            if verdict is None: who = "same" if abs(ch) <= noise else "B" if ch * sign > 0 else "A"; verdict = "within grid noise" if who == "same" else who + " better"
+            if k == "mass_g" and who != "same": lighter = who
+            better[who].append(label.split(",")[0]); rows.append((label, f"{ma[k]:g}", f"{mb[k]:g}", f"{ch:+.1%}", f"{noise:.1%}" if noise < 0.01 else f"{noise:.0%}", verdict))
         w = [max(len(r[i]) for r in rows) for i in range(6)]; out += ["  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip() for r in rows]
         ha, hb = a.get("hot_spots"), b.get("hot_spots")
         if ha and hb:
-            d = float(np.linalg.norm(np.subtract(ha[0]["at_mm"], hb[0]["at_mm"]))); same = d < max(5.0, 4 * a["grid_mm"]) and ha[0]["kind"] == hb[0]["kind"]
-            out.append(f"hot spot: A {ha[0]['at_mm']} {ha[0]['kind']}, B {hb[0]['at_mm']} {hb[0]['kind']}: " + ("same place" if same else f"moved {d:.0f} mm"))
-        if a["grid_mm"] != b["grid_mm"]: out.append(f"WARNING: grids differ ({a['grid_mm']} and {b['grid_mm']} mm), so these differences are not design differences. Rerun at one h.")
-        src = "noise: measured grid_spread" if ga or gb else "noise: defaults, no grid_spread in either file"
+            same, d, q = _spot(ha, hb, a["grid_mm"]); out.append(f"hot spot: A {q['at_mm']} {q['kind']}, B {hb[0]['at_mm']} {hb[0]['kind']}: " + ("same place" if same else f"moved {d:.0f} mm"))
+        if not same_h: out.append(f"WARNING: grids differ ({a['grid_mm']} and {b['grid_mm']} mm), so these differences are not design differences. Rerun at one h.")
+        sa, sb = a.get("material_source"), b.get("material_source")
+        if sa != sb: out.append(f"WARNING: the two runs used different material figures ({sa} and {sb}).")
+        src = "noise: measured grid_shift (same grid size, grid moved a quarter cell)" if shift else "noise: measured grid_spread" if ga or gb else "noise: defaults, no grid_shift or grid_spread in either file"
         say = "; ".join(f"{w_} is better on {', '.join(v)}" for w_, v in (("A", better["A"]), ("B", better["B"])) if v) or "Neither design is better on anything"
+        strong = [k for k in ("first failure", "smooth score") if k in better["A" if lighter == "B" else "B"]] if lighter else []
+        if lighter and not strong and "first failure" in better["same"]: say += f". {lighter} is lighter with strength within noise: {lighter} is better per gram"
         out.append(f"{say}{'; ' + ', '.join(better['same']) + ' within grid noise' if better['same'] else ''} ({src}).\n")
     return "\n".join(out) if out else "no build orientation in common"
