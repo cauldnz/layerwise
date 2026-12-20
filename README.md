@@ -35,10 +35,11 @@ real CC BY models to try it on.
   tensile strength and about 81% of the shear strength (medians of MyTechFun's tests).
 - **Supports that behave.** Screws hold; a wall can push but not pull.
 - **Buckling**, for thin struts.
-- **Assemblies.** Several printed parts that bear on each other, and gaps that close under load.
+- **Assemblies.** Several printed parts that bear on each other, and gaps that close under load. Each part can have
+  its own print orientation, material and slicer settings.
 - **The slicer's own print.** With `"slice": true` in the case it runs Bambu Studio, Orca or PrusaSlicer itself, once
   per build orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without
-  a slicer it says so and uses the estimate.
+  a slicer it says so and uses the estimate. `"bead": true` also uses the direction each wall line runs in.
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
   whether a small change helped.
 

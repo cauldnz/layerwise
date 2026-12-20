@@ -151,3 +151,53 @@ def test_slicing_in_the_tool_end_to_end():
     r = C.run(cs, here, log=lambda *a: None)[0]; head = open(r["gcode"]["file"]).read(4000); grams = [float(l.split(":")[-1]) for l in head.splitlines() if "total filament weight" in l]
     assert r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.5) and r["reactions_N"]["wall screw"][2] == pytest.approx(100, abs=0.5) and 12 < r["mass_g"] < 21
     if grams: assert r["mass_g"] == pytest.approx(grams[0], abs=0.05)
+
+SOFT = dict(Ep=120.0, Ez=90.0, nu=0.45, Gz_factor=0.85, Xt=30.0, Zt=18.0, S=14.0, rho=1.2e-3)        # made-up soft material, to tell two parts apart
+
+def _pull(M, axis=2, N=100.0):
+    x = M.X[:, axis]; lo = np.nonzero(x < 1e-9)[0]; hi = np.nonzero(x > x.max() - 1e-9)[0]; F = np.zeros(3 * M.nn)
+    for b in range(M.nbody): e = hi[M.node_body[hi] == b]; F[3 * e + axis] = N / len(e)
+    u = M.solve(np.concatenate([3 * lo + d for d in range(3)]), F, tol=1e-9); return u, M.indices(u), u[3 * hi + axis]
+
+def test_each_part_has_its_own_build_axis_and_material():
+    lab = np.zeros((14, 6, 30), np.int32); lab[:6] = 1; lab[8:] = 2; petg = materials.material("PETG"); sigma = 100.0 / 36.0     # two bars, each pulled along z
+    M = fea.Model(lab, (0, 0, 0), 1.0, 2, sym_y=False, solid_print=True, log=lambda *a: None, parts=[dict(build=0), dict(mat=SOFT)])
+    u, r, top = _pull(M); mid = (M.ec[:, 2] > 10) & (M.ec[:, 2] < 20); a, b = mid & (M.ebody == 0), mid & (M.ebody == 1); hi = M.node_body[M.X[:, 2] > 29.9]
+    assert r["fi_in"][a].max() == pytest.approx(sigma / petg["Xt"], rel=0.05) and r["fi_il"][a].max() < 0.2 * r["fi_in"][a].max()         # PETG bar, layers along the pull
+    assert r["fi_il"][b].max() == pytest.approx(sigma / SOFT["Zt"], rel=0.05)                                                             # soft bar, pulled across its layers
+    assert top[hi == 1].mean() / top[hi == 0].mean() == pytest.approx(petg["Ep"] / SOFT["Ez"], rel=0.05)
+    assert M.part_mass[1] / M.part_mass[0] == pytest.approx(SOFT["rho"] / petg["rho"]) and M.mass == pytest.approx(sum(M.part_mass))
+    assert M.indices(u, [petg, dict(SOFT, Zt=9.0)])["fi_il"][b].max() == pytest.approx(2 * r["fi_il"][b].max())                           # strengths can be swapped per part
+
+def test_bead_direction_sets_stiffness_and_strength_in_the_layer():
+    m = materials.material("PETG"); D0, D90, Dn = fea.D_matrix(m, 2, 0.0), fea.D_matrix(m, 2, math.pi / 2), fea.D_matrix(m, 2)
+    swap = [1, 0, 2, 3, 5, 4]; assert D90 == pytest.approx(D0[np.ix_(swap, swap)]) and D0[0, 0] > D0[1, 1] and Dn[0, 0] == pytest.approx(Dn[1, 1]) and m["Yt"] == m["Zt"]
+    D45 = fea.D_matrix(m, 2, math.pi / 4); assert D45[0, 0] == pytest.approx(D45[1, 1]) and abs(D45[0, 3]) > 1 and np.linalg.eigvalsh(D45).min() > 0
+    s = np.ones((30, 6, 6), bool); sigma = 100.0 / 36.0; out = {}
+    for k in (0, fea.BINS // 2):                                             # beads along the pull, then across it
+        M = fea.Model(s, (0, 0, 0), 1.0, 2, solid_print=True, sym_y=False, log=lambda *a: None, bead=np.full(s.shape, k, np.int8))
+        u, r, end = _pull(M, 0); mid = (M.ec[:, 0] > 10) & (M.ec[:, 0] < 20); out[k] = (r["fi_in"][mid].max(), end.mean())
+    assert out[0][0] == pytest.approx(sigma / m["Xt"], rel=0.05) and out[fea.BINS // 2][0] == pytest.approx(sigma / m["Yt"], rel=0.05)
+    assert out[fea.BINS // 2][1] / out[0][1] == pytest.approx(m["Ep"] / m["Ey"], rel=0.03)
+
+@needs_core
+def test_gcode_bead_direction_per_cell(tmp_path):
+    from layerwise import gcode
+    lines = ["M83", "; filament_diameter = 1.75"]
+    for k in range(10):                                                      # a square of wall around a skin that turns 90 degrees each layer
+        d = "G1 X12 Y12\nG1 X28 Y28 E1" if k % 2 else "G1 X28 Y12\nG1 X12 Y28 E1"
+        lines += [f"; Z_HEIGHT: {0.2 * (k + 1):.1f}", "; LAYER_HEIGHT: 0.2", "; FEATURE: Outer wall", "G1 X10 Y10", "G1 X30 Y10 E1", "G1 X30 Y30 E1", "G1 X10 Y30 E1", "G1 X10 Y10 E1", "; FEATURE: Internal solid infill", d]
+    p = tmp_path / "b.gcode"; p.write_text("\n".join(lines)); g = gcode.read(str(p), 2.0); shell = (g["wall"] + g["skin"]) > 0; k, share = gcode.bead_bins(g, shell)
+    assert (k[3:8, 0, 0] == 0).all() and (k[0, 3:8, 0] == fea.BINS // 2).all() and k[5, 5, 0] == -1 and k[2, 8, 0] == 6 and 0 < share < 1    # walls along x and y, the crossing, one diagonal alone
+
+@needs_core
+def test_parts_case_with_own_settings(tmp_path):
+    import trimesh
+    from layerwise import case as C
+    a = trimesh.creation.box([20, 10, 10]); a.apply_translation([10, 5, 5]); b = trimesh.creation.box([20, 10, 6]); b.apply_translation([10, 5, 13]); a.export(tmp_path / "a.stl"); b.export(tmp_path / "b.stl")
+    cs = dict(parts=[dict(name="block", mesh="a.stl", build_axis="x"), dict(name="pad", mesh="b.stl", material=SOFT, print={"infill": 1.0})], h=2.0, build_axis="z",
+              supports=[dict(type="fixed", where={"plane": {"axis": "z", "at": "min"}}), dict(type="fixed", dofs="xy", where={"all": [{"part": "pad"}, {"plane": {"axis": "z", "at": "max"}}]})],
+              loads=[dict(force=[0, 0, -100], where={"plane": {"axis": "z", "at": "max"}})])
+    r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; p = r["parts"]
+    assert p["block"]["build_axis"] == "x" and p["pad"]["build_axis"] == "z" and p["pad"]["material"] == "custom" and p["pad"]["mass_g"] == pytest.approx(1.2e-3 * 1200, rel=1e-6)
+    assert r["mass_g"] == pytest.approx(p["block"]["mass_g"] + p["pad"]["mass_g"], abs=0.02) and r["contact"]["force_N"] == pytest.approx(100, rel=1e-2)

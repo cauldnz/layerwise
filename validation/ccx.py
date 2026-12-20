@@ -14,8 +14,9 @@ def engineering_constants(mat, b, scale=1.0):
 def _material(f, name, c):
     f.write(f"*MATERIAL, NAME={name}\n*ELASTIC, TYPE=ENGINEERING CONSTANTS\n" + ", ".join(f"{v:.9g}" for v in c[:8]) + f",\n{c[8]:.9g}, 0\n")
 
-def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False, contact=None):
+def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False, contact=None, orient=None):
     """sets: {name: element index array}; mats: {name: 9 engineering constants}; fixed_dofs, F in our 3*node+dir numbering.
+    orient: {name: 3x3 whose first two columns are the material's axes 1 and 2 in global coordinates} (default: global).
     wall: (node ids, axis, side, faces) for a push-only support: the wall lies on the +side (1) or -side (-1) of those nodes;
     faces is a list of (element index, ccx face label) that make up the part's contact surface."""
     with open(path, "w") as f:
@@ -38,11 +39,14 @@ def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=N
         if contact is not None:                                              # two face lists, (element, label) each: slave, master
             for nm, faces in zip(("SA", "SB"), contact): f.write(f"*SURFACE, NAME={nm}\n"); f.writelines(f"{e + 1}, {lab}\n" for e, lab in faces)
             f.write("*CONTACT PAIR, INTERACTION=PARTS, TYPE=SURFACE TO SURFACE\nSA, SB\n*SURFACE INTERACTION, NAME=PARTS\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n1.e5\n")
-        for name, c in mats.items(): _material(f, name, c); f.write(f"*SOLID SECTION, ELSET={name}, MATERIAL={name}\n")
+        for name, c in mats.items():
+            _material(f, name, c); R = (orient or {}).get(name)
+            if R is not None: f.write(f"*ORIENTATION, NAME=O{name}\n" + ", ".join(f"{v:.9g}" for v in list(R[:, 0]) + list(R[:, 1])) + "\n")
+            f.write(f"*SOLID SECTION, ELSET={name}, MATERIAL={name}" + (f", ORIENTATION=O{name}\n" if R is not None else "\n"))
         f.write("*BOUNDARY\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, 0\n" for d in np.unique(fixed_dofs))
         f.write("*STEP\n*STATIC\n*CLOAD\n"); nz = np.nonzero(F)[0]; f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz)
         if pressure is not None: f.write("*DLOAD\n"); f.writelines(f"{e + 1}, P{lab[1:]}, {pressure[1]:.9g}\n" for e, lab in pressure[0])
-        f.write("*NODE PRINT, NSET=NALL\nU\n" + ("*NODE PRINT, NSET=NALL\nRF\n" if forces else "") + "*EL PRINT, ELSET=EALL\nS\n*END STEP\n")
+        f.write("*NODE PRINT, NSET=NALL\nU\n" + ("*NODE PRINT, NSET=NALL\nRF\n" if forces else "") + "*EL PRINT, ELSET=EALL, GLOBAL=YES\nS\n*END STEP\n")
         if buckle: f.write(f"*STEP\n*BUCKLE\n{buckle}\n*CLOAD\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz); f.write("*END STEP\n")
 
 def run(path, threads=2):
@@ -72,11 +76,15 @@ def read_dat(dat, nn, ne, nip):
     return U, S, fac
 
 def same_mesh(M, fixed, F, buckle=0, workdir=None, wall=None, contact=None):
-    """Solve model M (layerwise.fea.Model) in ccx on the identical mesh. Returns u (as ours), centre stress, buckling factors."""
-    d = workdir or tempfile.mkdtemp(); p = os.path.join(d, "same.inp"); shell = M.scale == 1.0
-    sets = {"SHELL": np.nonzero(shell)[0]}; mats = {"SHELL": engineering_constants(M.mat, M.b)}
-    if (~shell).any(): sets["INFILL"] = np.nonzero(~shell)[0]; mats["INFILL"] = engineering_constants(M.mat, M.b, float(M.scale[~shell][0]))
-    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall, contact=contact); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
+    """Solve model M (layerwise.fea.Model) in ccx on the identical mesh: one element set per class of M, each with its
+    own engineering constants in the print's axes and a CalculiX *ORIENTATION that points those axes (build axis, bead
+    direction). Returns u (as ours), centre stress in global axes, buckling factors."""
+    from layerwise import fea
+    d = workdir or tempfile.mkdtemp(); p = os.path.join(d, "same.inp"); sets, mats, orient = {}, {}, {}
+    for i, c in enumerate(M.classes):
+        E, nu, G = fea.ortho(M.parts[c["part"]]["mat"], c["angle"] is not None); nm = f"C{i}"
+        sets[nm] = np.nonzero(M.ecls == i)[0]; mats[nm] = [c["scale"] * e for e in E] + list(nu) + [c["scale"] * g for g in G]; orient[nm] = c["R"]
+    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall, contact=contact, orient=orient); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
     return U.ravel(), S, fac
 
 HEX_FACE = {(0, -1): "S6", (0, 1): "S4", (1, -1): "S3", (1, 1): "S5", (2, -1): "S1", (2, 1): "S2"}

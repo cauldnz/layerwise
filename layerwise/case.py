@@ -30,19 +30,25 @@ def select(M, sel):
     if sel.get("surface"): m &= M.surf
     return m
 
-def first_failure(r, ok, mat, P, pct=99.8):
-    fin = np.maximum(r["s1"], 0)[ok] / mat["Xt"]; fil = np.hypot(np.maximum(r["sn"], 0)[ok] / mat["Zt"], r["tau"][ok] / mat["S"])
+def first_failure(r, ok, P, pct=99.8):
+    fin, fil = r["fi_in"][ok], r["fi_il"][ok]
     a = np.percentile(fin[fin > 0], pct) if (fin > 0).any() else 0.0; b = np.percentile(fil[fil > 0], pct) if (fil > 0).any() else 0.0
     worst = max(float(fin.max()), float(fil.max()), 1e-12)
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
 
+def print_settings(cp, base=None):
+    """The case's (or a part's) slicer settings over the defaults; infill stiffness from its density unless given."""
+    pr = dict(base or fea.PRINT); pr.update(cp)
+    if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
+    return pr
+
 def as_sliced(mesh, path, h, b="z", on_bed=True):
     """The grid, shell and plastic volume from G-code of the mesh printed with mesh axis b up, turned back to mesh axes so
     selectors and results stay in mesh coordinates. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
-    g = G.read(path, h); _, shell, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
+    g = G.read(path, h); _, shell, fill = G.as_sliced(g); bead, share = G.bead_bins(g, shell); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
     lo = np.array([lo[0] - 0.04, lo[1] - 0.04, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
     solid = voxelise(m, h, lo, g["n"])[0]; core = solid & ~shell; f = float(fill[core].mean()) if core.any() else 1.0
-    return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), lo=slicer.from_bed(lo, b), infill=round(f, 3),
+    return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
 def run(case, base=".", log=print):
@@ -57,11 +63,10 @@ def run(case, base=".", log=print):
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object", 0), case.get("recentre", False)); solid, lo = voxelise(mesh, h); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / 850 / 5) * 5)} s per orientation" + ("; consider a larger h" if ne > 150000 else ""))
-    family = case.get("material", "PETG"); mat = materials.material(family) if isinstance(family, str) else family
-    cp = case.get("print", {})
+    material = lambda f: materials.material(f) if isinstance(f, str) else f
+    mat = material(case.get("material", "PETG")); cp = case.get("print", {})
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
-    pr = dict(fea.PRINT); pr.update(cp); pr.setdefault("infill_E", 0.08)
-    if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
+    pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = os.path.join(base, "results", "cache")
     if "gcode" in case: builds = ["z"]
@@ -74,7 +79,9 @@ def run(case, base=".", log=print):
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
             log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
-        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
+        parts = [dict(build=AX[q.get("build_axis", b)], mat=material(q.get("material", mat)), pr=print_settings(q["print"], pr) if "print" in q else pr) for q in own] or None
+        M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
+                      parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []
         for s in case["supports"]:
@@ -92,9 +99,11 @@ def run(case, base=".", log=print):
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
         P = float(np.linalg.norm(total)); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0); r = M.indices(u)
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
-        ok = (M.scale == 1.0) & ~near; dirn = total / max(P, 1e-12)
+        ok = M.isshell & ~near; dirn = total / max(P, 1e-12)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(float(M.mass), 2), applied_load_N=round(P, 2),
                    deflection_mm_at_applied_load=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=mat.get("family", "custom"), strength={})
+        if own: res["parts"] = {nm: dict(mass_g=round(g, 2), build_axis="xyz"[q["b"]], material=q["mat"].get("family", "custom")) for nm, g, q in zip(names, M.part_mass, M.parts)}
+        if M.aligned.any(): res["bead"] = dict(aligned_share_of_shell=sliced["aligned_share_of_shell"], note="cells with one clear bead direction are stiff and strong along it; across-bead figures are assumptions, see materials")
         res["reactions_N"] = {}                                              # force each support puts on the part, at the applied load
         seen = np.zeros(nd, bool)
         for name, dl, axes in groups:                                        # a dof held by two supports counts for the first
@@ -102,12 +111,12 @@ def run(case, base=".", log=print):
             for d, ax in zip(dl, axes): d = d[~seen[d]]; v[AX[ax]] = round(float(M.R[d].sum()), 1); seen[d] = True
             res["reactions_N"][name] = v
         res["reactions_N"]["balance_check"] = [round(float(M.R[k::3][M.held[k::3]].sum() + total[k]), 2) for k in range(3)]
-        for level in ("p25", "median", "p75", "tds"):
-            try: ml = materials.material(mat["family"], level=level) if "family" in mat else mat
-            except Exception: ml = mat
-            res["strength"][level] = first_failure(r, ok, ml, P)
+        def at(m, level):                                                    # a custom dict has one level
+            try: return materials.material(m["family"], level=level) if "family" in m else m
+            except Exception: return m
+        for level in ("p25", "median", "p75", "tds"): res["strength"][level] = first_failure(M.indices(u, [at(q["mat"], level) for q in M.parts]), ok, P)
         if all(v["governs"] == "in-layer" for v in res["strength"].values()): res["strength"]["note"] = "in-layer strength governs, so the spread in layer adhesion does not move the answer"
-        fmax = np.maximum(np.maximum(r["s1"], 0) / mat["Xt"], np.hypot(np.maximum(r["sn"], 0) / mat["Zt"], r["tau"] / mat["S"]))[ok]
+        fmax = np.maximum(r["fi_in"], r["fi_il"])[ok]
         # for the next design step: where it is working hardest, and how much plastic is doing almost nothing
         work = np.where(ok, np.maximum(r["fi_in"], r["fi_il"]), 0.0); res["hot_spots"] = []; left = work.copy(); top = float(work.max()) or 1.0
         for _ in range(5):
