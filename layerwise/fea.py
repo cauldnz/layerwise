@@ -7,8 +7,10 @@
    G-code gives a cell one clear bead direction, that cell is orthotropic: stiff and strong along the bead.
 3. Two strength checks per shell element, in the element's own print axes: in the layer and between layers
    (Model.indices).
-4. Linear eigenvalue buckling about a solved load case.
-Hex8 elements on a regular grid, multigrid-preconditioned CG, push-only supports by active set. The solve runs in the
+4. Linear eigenvalue buckling about a solved load case, and natural frequencies with lumped masses.
+5. A part may instead be a plain isotropic solid (wood, metal): no layers, walls or infill.
+Hex8 elements on a regular grid, multigrid-preconditioned CG, push-only supports by active set, springs to ground,
+supports held at a given displacement. The solve runs in the
 Rust core (core/, all cores) when it has been built, and in pyamg otherwise: same answers, see validation/.
 The material is a dict from materials.material(family, level), with a source for every number.
 """
@@ -23,9 +25,13 @@ REQUIRED = ("Ep", "Ez", "nu", "Gz_factor", "Xt", "Zt", "S", "rho")
 
 
 def resolve_material(mat=None):
-    """None -> PETG median; a family name -> its median; a dict is checked and passed through."""
+    """None -> PETG median; a family name -> its median; a dict is checked and passed through.
+    {"isotropic": true, "E": MPa, "nu": .., "rho": g/cm3, "strength": MPa (optional)} is a part that is not printed:
+    the same in every direction, solid, checked against `strength` (largest principal tension) only if it is given."""
     if mat is None: mat = "PETG"
     if isinstance(mat, str): mat = _materials.material(mat)
+    if mat.get("isotropic") and "Ep" not in mat:
+        X = float(mat.get("strength", math.inf)); mat = dict(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None)
     missing = [k for k in REQUIRED if k not in mat]
     if missing: raise ValueError(f"material dict lacks {missing}; build it with materials.material()")
     return mat
@@ -121,12 +127,12 @@ class Model:
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
         self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat)), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
         self.b, self.mat = self.parts[0]["b"], self.parts[0]["mat"]         # the first part's, for one-part callers
-        self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None
+        self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None; self.ubar = self.spring = self.shapes = None
         if shell is not None: self.shell = shell & solid                    # from the slicer's G-code
         elif solid_print: self.shell = solid.copy()
         else:
             self.shell = np.zeros_like(solid)
-            for b, q in enumerate(self.parts): self.shell |= as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
+            for b, q in enumerate(self.parts): self.shell |= labels == b + 1 if q["mat"].get("isotropic") else as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
         rho = lambda q: float("nan") if q["mat"]["rho"] is None else q["mat"]["rho"]
         self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float((self.shell & (labels == b + 1)).sum() + q["pr"]["infill"] * (~self.shell & (labels == b + 1)).sum()) for b, q in enumerate(self.parts)]
         self.mass = sum(self.part_mass) if mass is None else mass
@@ -186,9 +192,10 @@ class Model:
                     free[:-t] &= ~(any_b[t:] | any_a[t:])
         self.pairs = out; return out
 
-    def _solve_core(self, exe, fixed, F, contact, tol, buckle=0):
+    def _solve_core(self, exe, fixed, F, contact, tol, buckle=0, modal=None):
         """Hand the solve to the Rust core: a class per cell (0 is empty), one element matrix per class. Parts
         are laid side by side along x in one grid, so each keeps its own nodes; contact pairs tie them together."""
+        extras = (None, self.ubar, self.spring, modal[0] if modal else None); nm = int(modal[1]) if modal else 0
         n0 = self.n; nb = self.nbody; t0 = time.time()
         k2 = int(min(5, max(2, math.ceil(math.log2(max(n0) / 4))))); cc = 2 ** k2; levels = k2 + 1 if nb > 1 else 0      # parts sit a whole coarsest cell apart,
         stride = (-(-int(n0[0]) // cc) + 1) * cc if nb > 1 else 0                                                        # so no multigrid level blends two parts
@@ -204,14 +211,17 @@ class Model:
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(b"LWS2" + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
+                f.write(b"LWS3" + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None), len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
                 f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
+                for a in extras:
+                    if a is not None: v = np.zeros(nfull); v[dmap] = a; f.write(v.tobytes())
             run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
             if run.returncode != 0: raise RuntimeError("layerwise-core failed: " + run.stderr[-500:])
             raw = np.fromfile(pout, np.uint8)
         info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:17 * nfull][dmap].astype(bool); o = 17 * nfull
         if buckle: self.mode = raw[o:o + 8 * nfull].view("<f8")[dmap].copy(); o += 8 * nfull; self.buckling_factors = [f for f in info["buckling"]]; self._bk = u
-        self.closed = raw[o:o + len(pairs)].astype(bool)
+        self.closed = raw[o:o + len(pairs)].astype(bool); o += len(pairs)
+        if nm: self.hz = info["modal_hz"]; self.shapes = raw[o:o + 8 * nfull * nm].view("<f8").reshape(nm, nfull)[:, dmap].copy()
         for q in info["passes"]: self.log(f"    core pass {q['pass']}: {q['held']} held, release {q['release']}, add {q['add']}, cg {q['cg']} its, {q['setup_s'] + q['solve_s']:.1f}s")
         self.core_info = info; held = act.copy(); held[np.asarray(fixed, int)] = True
         self.u, self.act, self.R, self.held = u, act, R, held; self.log(f"    core: {info['cg_total']} cg its on {info['threads']} threads, {time.time() - t0:.1f}s")
@@ -225,18 +235,22 @@ class Model:
             B[0::3, 3] = -y; B[1::3, 3] = x; B[1::3, 4] = -z; B[2::3, 4] = y; B[0::3, 5] = z; B[2::3, 5] = -x; self._rbm = B
         return self._rbm
 
-    def solve(self, fixed, F, contact=None, tol=1e-7, buckle=0):
-        """fixed: dof ids held at 0. contact: (candidate dof ids, sign, start ids): the support can only push the part
-        in direction sign (active set: release where the support would pull, add where the part penetrates)."""
-        exe = core_path(); self._last = (fixed, F, contact, tol)
-        if exe: return self._solve_core(exe, fixed, F, contact, tol, buckle)
+    def solve(self, fixed, F, contact=None, tol=1e-7, buckle=0, ubar=None, spring=None, modal=None):
+        """fixed: dof ids held still. contact: (candidate dof ids, sign, start ids): the support can only push the part
+        in direction sign (active set: release where the support would pull, add where the part penetrates).
+        ubar: per dof, where each fixed dof is held (default 0). spring: per dof, a stiffness to ground in N/mm.
+        modal: (mass per dof in tonnes, how many): also the natural frequencies, see `modal`. Afterwards R = K u - F
+        is the force every support and spring puts on the part."""
+        exe = core_path(); self._last = (fixed, F, contact, tol); self.ubar, self.spring, self.shapes = ubar, spring, None
+        if exe: return self._solve_core(exe, fixed, F, contact, tol, buckle, modal)
         if self.pairs: raise RuntimeError("contact between parts needs the Rust core: cd core && cargo build --release")
         import pyamg
-        nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd)
+        nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd); K = self._Ks(); F0 = F; ub = np.zeros(nd)
+        if ubar is not None: ub[fixed] = ubar[fixed]; F = F - self.K @ ub                     # solve for the rest, then put ub back
         if contact is not None: cd, sgn, start = contact; act[start] = True
         for it in range(40):
             held = act.copy(); held[fixed] = True; free = np.nonzero(~held)[0]
-            Kff = self.K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, B=self._rigid_modes()[free], max_coarse=500, coarse_solver="splu")
+            Kff = K[free][:, free].tocsr(); ml = pyamg.smoothed_aggregation_solver(Kff, B=self._rigid_modes()[free], max_coarse=500, coarse_solver="splu")
             res = []; uf = ml.solve(F[free], x0=u[free], tol=tol, accel="cg", maxiter=1500, residuals=res)
             u = np.zeros(nd); u[free] = uf
             if contact is None: break
@@ -245,28 +259,53 @@ class Model:
             self.log(f"    contact it {it}: {act.sum()} held, release {release.sum()}, add {add.sum()}, cg {len(res)} its, {time.time() - t0:.0f}s")
             if release.sum() + add.sum() <= max(1, 0.02 * act.sum()): break
             act = (act & ~release) | add
-        self.u = u; self.act = act; self.R = self.K @ u - F; self.held = held
+        u = u + ub; self.u = u; self.act = act; self.R = self.K @ u - F0; self.held = held
+        if modal: self.modal(*modal)
         return u
+
+    def _Ks(self): return self.K if self.spring is None else self.K + sp.diags(self.spring)
+
+    def dof_mass(self, added=()):
+        """Lumped mass per dof in tonnes (the unit that goes with N and mm): each cell's plastic shared between its eight
+        nodes, plus `added`, (kg, node mask) pairs, each shared between its nodes."""
+        q = self.parts; cm = np.array([p["mat"]["rho"] or math.nan for p in q])[self.ebody] * self.h ** 3 * np.where(self.shell[self.eijk], 1.0, np.array([p["pr"]["infill"] for p in q])[self.ebody])
+        m = np.bincount(self.en.ravel(), np.repeat(cm * self.mass / sum(self.part_mass) / 8, 8), self.nn) * 1e-6
+        for kg, mask in added: m[mask] += kg * 1e-3 / mask.sum()
+        return np.repeat(m, 3)
+
+    def modal(self, mass, k=3):
+        """The k lowest natural frequencies (Hz) and their shapes (k x dofs), with the supports, springs and contact
+        patch of the last solve held: K x = (2 pi f)^2 M x, M the lumped mass per dof from `dof_mass`."""
+        exe = core_path()
+        if exe:
+            if self.shapes is None or len(self.hz) != k: self._solve_core(exe, *self._last, modal=(mass, k))
+            return self.hz, self.shapes
+        free = np.nonzero(~self.held)[0]; Kf = self._Ks()[free][:, free].tocsc(); lu = sla.splu(Kf)
+        w, v = sla.eigsh(sp.diags(mass[free]).tocsc(), k=k, M=Kf, Minv=sla.LinearOperator(Kf.shape, matvec=lu.solve), which="LA"); o = np.argsort(-w)
+        self.hz = [float(1 / math.sqrt(x) / (2 * math.pi)) for x in w[o]]; self.shapes = np.zeros((k, 3 * self.nn)); self.shapes[:, free] = v[:, o].T
+        return self.hz, self.shapes
 
     def indices(self, u, mats=None):
         """Stress at each element's centre, turned into the element's own print axes, and the two strength indices.
         mats: one material per part to take the strengths from (default: the parts' own).
         Between layers: sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2).
         In the layer, no bead direction: largest in-layer principal tension / Xt. With one: the larger of tension along
-        the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2)."""
+        the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2).
+        An isotropic part: largest principal tension / its strength, reported as fi_in; 0 if it gave no strength."""
         B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], eps)
         T = sig[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3); R = np.stack([c["R"] for c in self.classes])[self.ecls]
         L = np.einsum("eji,ejk,ekl->eil", R, T, R); sa, sb, sab, sn = L[:, 0, 0], L[:, 1, 1], L[:, 0, 1], L[:, 2, 2]; tau = np.hypot(L[:, 0, 2], L[:, 1, 2])
         s1 = (sa + sb) / 2 + np.hypot((sa - sb) / 2, sab); s2 = (sa + sb) / 2 - np.hypot((sa - sb) / 2, sab)
         ms = mats or [q["mat"] for q in self.parts]; get = lambda k, alt=None: np.array([m.get(k, m[alt]) if alt else m[k] for m in ms])[self.ebody]
         fi_in = np.where(self.aligned, np.maximum(np.maximum(sa, 0) / get("Xt"), np.hypot(np.maximum(sb, 0) / get("Yt", "Zt"), sab / get("Sy", "S"))), np.maximum(s1, 0) / get("Xt"))
-        fi_il = np.hypot(np.maximum(sn, 0) / get("Zt"), tau / get("S"))
+        fi_il = np.hypot(np.maximum(sn, 0) / get("Zt"), tau / get("S")); iso = np.array([bool(m.get("isotropic")) for m in ms])[self.ebody]
+        if iso.any(): fi_in[iso] = np.maximum(np.linalg.eigvalsh(T[iso])[:, -1], 0) / get("Xt")[iso]; fi_il[iso] = 0
         return dict(sig=sig, fi_in=np.where(self.isshell, fi_in, 0), fi_il=np.where(self.isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)
 
     def buckling(self, u=None, k=4, sigma=None):
         """Linear (eigenvalue) buckling about the solved state: smallest factor f > 0 with (K + f Kg) x = 0, where Kg
         is the geometric stiffness from the stresses of the last solve, taken at each element's eight integration
-        points. Supports as in that solve (contact patch held). Buckling load = f x applied load. The lowest mode is
+        points. Supports as in that solve (contact patch and springs held). Buckling load = f x applied load. The lowest mode is
         found directly (largest eigenvalue of -Kg x = (1/f) K x), so no starting guess is needed; `sigma` is ignored.
         Hex8 elements are too stiff in bending when a member is only a few elements thick, so the factor is an upper
         bound: see the Euler column check in tests and validation/."""
@@ -288,7 +327,7 @@ class Model:
         rows = np.concatenate([(3 * self.en[:, :, None] + d + 0 * self.en[:, None, :]).ravel() for d in range(3)])
         cols = np.concatenate([(3 * self.en[:, None, :] + d + 0 * self.en[:, :, None]).ravel() for d in range(3)])
         Kg = sp.csr_matrix((np.tile(kg.ravel(), 3), (rows, cols)), shape=self.K.shape)
-        free = np.nonzero(~self.held)[0]; Kf = self.K[free][:, free].tocsc(); Kgf = Kg[free][:, free].tocsc(); lu = sla.splu(Kf)
+        free = np.nonzero(~self.held)[0]; Kf = self._Ks()[free][:, free].tocsc(); Kgf = Kg[free][:, free].tocsc(); lu = sla.splu(Kf)
         w, v = sla.eigsh(-Kgf, k=k, M=Kf, Minv=sla.LinearOperator(Kf.shape, matvec=lu.solve), which="LA")
         top = int(np.argmax(w)); f = 1.0 / float(w[top]) if w[top] > 1e-12 else float("inf")
         mode = np.zeros(3 * self.nn)

@@ -167,7 +167,45 @@ grid, so "within grid noise" is a cautious verdict. The mass estimate jumps most
 cells; with G-code the mass is the slicer's and does not move. The strut bracket's 6 mm stop blocks do not fit a
 1.25 mm grid, which is why it moves so much.
 
-Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), and the sideways
-tie that stops loose parts drifting.
+**Set displacements, solid parts, springs, natural frequencies** (`features_check.py`, 1 mm grid, same mesh in CalculiX).
+The model is the beam on two pillars from above.
+
+A. The beam's middle is moved down 0.3 mm in place of the 200 N (contact pairs with a held displacement; CalculiX:
+a non-zero `*BOUNDARY`). D. A 30 x 12 x 16 mm block against a push-only wall, a 4 mm patch screwed, its free end moved
+0.1 mm down so it pivots on the screw and 70 of 196 wall nodes stay in contact.
+
+| | A: layerwise | A: CalculiX | D: layerwise | D: CalculiX |
+|---|---|---|---|---|
+| Force it takes, N | 192.69 | 192.46 | 23.14 | 23.13 |
+| Peak stress, MPa | 16.71 | 16.71 | 4.24 | 4.24 |
+| Median element stress difference, of peak | 2.5e-04 | | 2.1e-05 | |
+| Other movement, mm (A: lift-off at the beam's end, D: free end along x) | 0.1199 | 0.1206 | -0.00502 | -0.00501 |
+
+B. The beam is an isotropic board (E 2500 MPa, nu 0.3), the base stands on springs (300, 300 and 2000 N/mm along x, y
+and z, shared between its bottom nodes; CalculiX: `SPRING1` elements), 200 N at mid-span.
+
+| | layerwise | CalculiX |
+|---|---|---|
+| Sag at the load, mm | 0.2906 | 0.2907 |
+| Base sinks on its springs, mm (200 / 2000 = 0.1) | 0.1000 | 0.1000 |
+| Board's end moves up, mm | -0.0578 | -0.0578 |
+| Peak stress, MPa | 14.24 | 14.25 |
+| Median element stress difference | 8.6e-05 of peak | |
+
+C. The base alone on those springs with 2 kg shared between its pillar-top nodes. CalculiX gets our lumped masses as
+`MASS` elements, so this compares the eigen-solve, not the lumping. First six frequencies, Hz:
+
+| layerwise core | layerwise without the core (scipy) | CalculiX |
+|---|---|---|
+| 37.751, 39.713, 48.338, 73.321, 119.073, 141.705 | the same six | the same six |
+
+Hand formulas, in the tests, on a 6 x 6 x 30 mm bar in pure tension: a held 0.3 mm stretch takes E A d / L to six
+digits; an even spring bed in series with the bar gives the series stiffness to six digits; an isotropic bar's index
+is its stress over its strength; 7 kg on the bar's end rings at sqrt(k / (m + bar / 3)) / 2 pi within 1% (103.1 against
+104.2 Hz, the mass being shared equally between nodes, not by area).
+
+Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), the sideways
+tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
+no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
 None of this says the model matches a real print. It says the sums are done correctly. Broken parts come next.

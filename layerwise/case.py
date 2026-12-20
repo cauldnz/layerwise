@@ -1,7 +1,7 @@
 """Run a load case described in JSON on a mesh, as printed. See SKILL.md for the schema.
 
 A case names the mesh, how it sits on the printer (build_axis, in mesh coordinates), the slicer settings, the supports
-(fixed regions, at most one push-only plane such as a wall) and the loads. Regions are picked with selectors in mesh
+(fixed regions, springs, at most one push-only plane such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
 import json, os, time, numpy as np
@@ -64,7 +64,7 @@ def run(case, base=".", log=print):
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
     rate = 12000 if fea.core_path() else 850                                 # elements per second: Rust core, or the Python solver
     log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / rate / 5) * 5)} s per orientation" + ("; buckling adds several times that" if case.get("buckling") else "") + ("; consider a larger h" if ne > 150000 else ""))
-    material = lambda f: materials.material(f) if isinstance(f, str) else f
+    material = fea.resolve_material; kind = lambda m: m.get("family", "isotropic" if m.get("isotropic") else "custom")
     mat = material(case.get("material", "PETG")); cp = case.get("print", {})
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
@@ -84,7 +84,7 @@ def run(case, base=".", log=print):
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
                       parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {}); M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
-        fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []
+        fixed = []; contact = None; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
@@ -92,18 +92,30 @@ def run(case, base=".", log=print):
             elif s["type"] == "push_only":
                 p = s["where"]["plane"]; a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
                 cd = 3 * np.nonzero(m)[0] + a; contact = (cd, sgn, cd[:0]); groups.append((s.get("name", "push_only"), [cd], p["axis"]))
+            elif s["type"] == "spring":                                      # k: N/mm to ground per axis, shared equally between the nodes
+                ax = [d for d in range(3) if s["k"][d]]; dl = [3 * np.nonzero(m)[0] + d for d in ax]; groups.append((s.get("name", f"spring {len(groups) + 1}"), dl, "".join("xyz"[d] for d in ax)))
+                for d, q in zip(ax, dl): spring[q] += s["k"][d] / m.sum()
+            else: raise ValueError(f"support type {s['type']!r}: use fixed, push_only or spring")
         F = np.zeros(nd); total = np.zeros(3); lm = np.zeros(M.nn, bool)
         for L in case["loads"]:
             m = select(M, L["where"]); lm |= m
             if not m.any(): raise ValueError(f"load selects no nodes: {L}")
+            if "displacement" in L:                                          # the region is moved this far; null leaves a direction free
+                ax = [d for d in range(3) if L["displacement"][d] is not None]; dl = [3 * np.nonzero(m)[0] + d for d in ax]; fixed += dl
+                for d, q in zip(ax, dl): ubar[q] = L["displacement"][d]
+                moved.append(L); groups.append((L.get("name", f"displacement {len(moved)}"), dl, "".join("xyz"[d] for d in ax))); continue
             f = np.array(L["force"], float); total += f
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
-        P = float(np.linalg.norm(total)); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0); r = M.indices(u)
+        md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
+        u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal)
+        r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []
+        if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
+        P = float(np.linalg.norm(total))
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
-        ok = M.isshell & ~near; dirn = total / max(P, 1e-12)
+        ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody]; dirn = total / max(P, 1e-12)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(float(M.mass), 2), applied_load_N=round(P, 2),
-                   deflection_mm_at_applied_load=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=mat.get("family", "custom"), strength={})
-        if own: res["parts"] = {nm: dict(mass_g=round(g, 2), build_axis="xyz"[q["b"]], material=q["mat"].get("family", "custom")) for nm, g, q in zip(names, M.part_mass, M.parts)}
+                   deflection_mm_at_applied_load=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
+        if own: res["parts"] = {nm: dict(mass_g=round(g, 2), material=kind(q["mat"])) if q["mat"].get("isotropic") else dict(mass_g=round(g, 2), build_axis="xyz"[q["b"]], material=kind(q["mat"])) for nm, g, q in zip(names, M.part_mass, M.parts)}
         if M.aligned.any(): res["bead"] = dict(aligned_share_of_shell=sliced["aligned_share_of_shell"], note="cells with one clear bead direction are stiff and strong along it; across-bead figures are assumptions, see materials")
         res["reactions_N"] = {}                                              # force each support puts on the part, at the applied load
         seen = np.zeros(nd, bool)
@@ -111,13 +123,17 @@ def run(case, base=".", log=print):
             v = [0.0, 0.0, 0.0]
             for d, ax in zip(dl, axes): d = d[~seen[d]]; v[AX[ax]] = round(float(M.R[d].sum()), 1); seen[d] = True
             res["reactions_N"][name] = v
-        res["reactions_N"]["balance_check"] = [round(float(M.R[k::3][M.held[k::3]].sum() + total[k]), 2) for k in range(3)]
+        res["reactions_N"]["balance_check"] = [round(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + applied[k]), 2) for k in range(3)]
         def at(m, level):                                                    # a custom dict has one level
             try: return materials.material(m["family"], level=level) if "family" in m else m
             except Exception: return m
         for level in ("p25", "median", "p75", "tds"): res["strength"][level] = first_failure(M.indices(u, [at(q["mat"], level) for q in M.parts]), ok, P)
         if all(v["governs"] == "in-layer" for v in res["strength"].values()): res["strength"]["note"] = "in-layer strength governs, so the spread in layer adhesion does not move the answer"
-        fmax = np.maximum(r["fi_in"], r["fi_il"])[ok]
+        fmax = np.maximum(r["fi_in"], r["fi_il"])[ok]; x = res["strength"]["median"]["first_failure_N"] / max(P, 1e-12)
+        if moved: res["displacement"] = [dict(displacement_mm=L["displacement"], force_N=[round(float(v), 2) for v in f], first_failure_mm=[None if v is None else round(v * x, 4) for v in L["displacement"]]) for L, f in zip(moved, took)]
+        if modal:
+            hz, shapes = M.hz, M.shapes.reshape(len(M.hz), -1, 3); ke = np.einsum("n,mnd->md", modal[0][::3], shapes ** 2); res["_modes"] = dict(nodes=M.X, frequencies_Hz=np.array(hz), shapes=shapes)
+            res["modal"] = dict(frequencies_Hz=[round(float(f), 2) for f in hz], motion_share_xyz=[[round(float(v), 2) for v in k / k.sum()] for k in ke], mass_kg=round(float(modal[0][::3].sum() * 1e3), 4))
         # for the next design step: where it is working hardest, and how much plastic is doing almost nothing
         work = np.where(ok, np.maximum(r["fi_in"], r["fi_il"]), 0.0); res["hot_spots"] = []; left = work.copy(); top = float(work.max()) or 1.0
         for _ in range(5):

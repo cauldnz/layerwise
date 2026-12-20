@@ -34,13 +34,14 @@ def main(argv=None):
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
         plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=case.get("view", "y"), scale=scale)
+        if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
     if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
         for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None)): r["grid_spread"] = X.spread(r, r2)
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in [] if a.no_summary else res:
         s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
-                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else ""))
+                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['deflection_mm_at_applied_load']} mm at {r['applied_load_N']} N" + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0
 

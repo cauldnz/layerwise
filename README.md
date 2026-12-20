@@ -36,7 +36,10 @@ real CC BY models to try it on.
 - **Supports that behave.** Screws hold; a wall can push but not pull.
 - **Buckling**, for thin struts.
 - **Assemblies.** Several printed parts that bear on each other, and gaps that close under load. Each part can have
-  its own print orientation, material and slicer settings.
+  its own print orientation, material and slicer settings, or be a plain solid that is not printed (a wooden board).
+- **Fits, feet and wobble.** A load can be a set displacement (a 0.3 mm interference fit) and the tool reports the
+  force it takes. Supports can be springs (rubber feet). `"modal"` gives the first natural frequencies with masses
+  placed on the part.
 - **The slicer's own print.** With `"slice": true` in the case it runs Bambu Studio, Orca or PrusaSlicer itself, once
   per build orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without
   a slicer it says so and uses the estimate. `"bead": true` also uses the direction each wall line runs in.
@@ -52,6 +55,8 @@ real CC BY models to try it on.
 - Against CalculiX, an established FEA code: identical answers on the same mesh, and within the mesh-to-mesh spread
   on an independent tetrahedral mesh. Details in [validation/](validation/).
 - Buckling agrees with Euler's column formula within 3 to 12%, depending on grid size.
+- Set displacements, springs, solid parts and natural frequencies match CalculiX on the same mesh and hand formulas
+  for a bar.
 - Predicted mass was within 0 to 4 g of the designers' slicers on seven published brackets.
 - A bar pulled along and across its layers fails at the two input strengths.
 - The add/remove map's advice was followed and defied on two brackets, eight changes in all; each moved the way the

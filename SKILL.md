@@ -104,6 +104,18 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   push-only plane per case.
 - `force` is the total force on the part over the selected region, in newtons, shared equally between its nodes.
   Results scale with load, so 100 N is a fine test load.
+- **A set displacement in place of a force** (press fit, snap fit, crush rib): `{"displacement": [0, 0.3, null],
+  "where": ...}` in `loads` moves that region 0.3 mm along y, holds it in x and leaves z free. The result's
+  `displacement` gives `force_N`, the force it takes, and `first_failure_mm`, how far it can be moved before the
+  plastic first fails. With no force in the case, `applied_load_N` and `first_failure_N` are the force of the largest
+  displacement load. Works with every support type and with contact; all loads scale together.
+- **Spring support** (rubber feet): `{"type": "spring", "k": [145, 145, 2000], "where": ...}` is the total stiffness
+  in N/mm along x, y and z, shared equally between the selected nodes; 0 leaves an axis free.
+- **Natural frequency** (wobble): `"modal": {"masses": [{"kg": 7, "where": ...}], "modes": 3}` adds
+  `modal.frequencies_Hz`, lowest first, and `motion_share_xyz`, how much of each mode's motion is along x, y and z.
+  The part's own mass counts; each added mass is shared between its nodes as point masses. Supports, springs and
+  contact are as the static solve left them, so the case still needs its loads. Shapes go to
+  `results/modes_build_<axis>.npz`. Without the Rust core this factorises the matrix: small models only.
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
   because a rigid support makes the stress there unreal.
 - `"buckling": true` adds the load at which a thin member bows out.
@@ -113,6 +125,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
   A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures) and `"print"`
   settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
+- **A part that is not printed** (a board, a steel pin): give it `"material": {"isotropic": true, "E": 2500, "nu": 0.3,
+  "rho": 0.65}` (MPa, g/cm3). It is solid and the same in every direction. No such materials ship: use the user's
+  figures. It is left out of the strength check unless the dict has `"strength"` (MPa); then its largest principal
+  tension is checked against that and shows as `in-layer`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
   between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
 - **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
@@ -139,7 +155,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
 - `governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
   `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
-- `reactions_N`: the force each support puts on the part at the applied load. Scale it to the failure load to see
+- `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
   what each screw has to hold.
 - `sustained_load_N`: one third of the static figure, a rule of thumb for loads left on. Plastic creeps.
 - `buckling_N` below about twice the first-failure load means a member is too slender.

@@ -265,3 +265,55 @@ def test_compare_runs_case_files(tmp_path):
     from layerwise import compare
     p = _l_bracket(tmp_path); r = compare.results(p, log=lambda *a: None); assert r[0]["build_axis"] == "y" and os.path.exists(tmp_path / "results" / "case" / "results.json")
     assert "same place" in compare.compare(r, compare.results(p, log=None))                                # second call reads the saved results
+
+def _column(mat=None):
+    """6 x 6 x 30 bar standing on z = 0, two symmetry planes: pure tension or compression along z."""
+    M = fea.Model(np.ones((6, 6, 30), bool), (0, 0, 0), 1.0, 2, mat=mat, solid_print=True, sym_y=False, log=lambda *a: None); X = M.X
+    return M, np.nonzero(X[:, 2] < 1e-9)[0], np.nonzero(X[:, 2] > 30 - 1e-9)[0], np.concatenate([3 * np.nonzero(X[:, 0] < 1e-9)[0], 3 * np.nonzero(X[:, 1] < 1e-9)[0] + 1])
+
+BOARD = dict(isotropic=True, E=2500.0, nu=0.3, rho=0.65, strength=10.0)
+either = pytest.mark.parametrize("core", ["core", "off"])
+
+@either
+def test_held_displacement_takes_the_hand_force(core, monkeypatch):
+    if core == "off": monkeypatch.setenv("LAYERWISE_CORE", "off")
+    M, base, top, sym = _column(); m = materials.material("PETG"); ub = np.zeros(3 * M.nn); ub[3 * top + 2] = 0.3
+    u = M.solve(np.concatenate([sym, 3 * base + 2, 3 * top + 2]), np.zeros(3 * M.nn), ubar=ub, tol=1e-10); force = m["Ez"] * 36 * 0.3 / 30      # E A d / L
+    assert M.R[3 * top + 2].sum() == pytest.approx(force, rel=1e-6) and M.R[3 * base + 2].sum() == pytest.approx(-force, rel=1e-6)
+    assert M.indices(u)["sn"] == pytest.approx(m["Ez"] * 0.01, rel=1e-6) and u[3 * top + 2] == pytest.approx(0.3)
+
+@either
+def test_spring_support_and_isotropic_part(core, monkeypatch):
+    if core == "off": monkeypatch.setenv("LAYERWISE_CORE", "off")
+    M, base, top, sym = _column(BOARD); nd = 3 * M.nn; w = np.bincount(M.en.ravel())[base]; k = np.zeros(nd); k[3 * base + 2] = 500.0 * w / w.sum(); ub = np.zeros(nd); ub[3 * top + 2] = -0.5   # an even bed: each node its share of the area
+    u = M.solve(np.concatenate([sym, 3 * top + 2]), np.zeros(nd), spring=k, ubar=ub, tol=1e-10); force = 0.5 / (1 / 500 + 30 / (2500 * 36))     # spring and bar in series
+    assert M.R[3 * base + 2].sum() == pytest.approx(force, rel=1e-6) and u[3 * base + 2] == pytest.approx(-force / 500, rel=1e-6)
+    assert M.mass == pytest.approx(0.65e-3 * 36 * 30) and M.shell.all()
+    F = np.zeros(nd); F[3 * top + 2] = 100.0 / len(top); r = M.indices(M.solve(np.concatenate([sym, 3 * base + 2]), F)); mid = (M.ec[:, 2] > 10) & (M.ec[:, 2] < 20)
+    assert r["fi_in"][mid].max() == pytest.approx(100 / 36 / 10, rel=0.01) and not r["fi_il"].any()        # largest principal tension / strength
+    assert not M.indices(M.u, [dict(M.mat, Xt=math.inf)])["fi_in"].any()                                   # no strength given: not checked
+
+def test_natural_frequency_of_a_mass_on_a_bar(monkeypatch):
+    M, base, top, sym = _column(BOARD); on = np.zeros(M.nn, bool); on[top] = True; mass = M.dof_mass([(7.0, on)]); F = np.zeros(3 * M.nn); F[3 * top + 2] = 1.0
+    assert mass[::3].sum() * 1e3 == pytest.approx(7 + M.mass / 1000)
+    hand = math.sqrt(2500 * 36 / 30 * 1e3 / (7 + M.mass / 1000 / 3)) / (2 * math.pi)                       # sqrt(k / (m + bar / 3)) / 2 pi, k in N/m
+    monkeypatch.setenv("LAYERWISE_CORE", "off"); M.solve(np.concatenate([sym, 3 * base + 2]), F, modal=(mass, 3)); py = M.hz
+    assert py[0] == pytest.approx(hand, rel=0.02) and py == sorted(py) and np.abs(M.shapes[0][3 * base + 2]).max() == 0
+    monkeypatch.delenv("LAYERWISE_CORE")
+    if fea.core_path(): M.solve(np.concatenate([sym, 3 * base + 2]), F, modal=(mass, 3)); assert M.hz == pytest.approx(py, rel=1e-4)
+
+@needs_core
+def test_case_with_board_springs_displacement_and_modal(tmp_path):
+    import trimesh
+    from layerwise import case as C
+    a = trimesh.creation.box([20, 10, 10]); a.apply_translation([10, 5, 5]); b = trimesh.creation.box([20, 10, 6]); b.apply_translation([10, 5, 13]); a.export(tmp_path / "a.stl"); b.export(tmp_path / "b.stl")
+    top = {"all": [{"part": "board"}, {"plane": {"axis": "z", "at": "max"}}]}
+    cs = dict(parts=[dict(name="foot", mesh="a.stl"), dict(name="board", mesh="b.stl", material=BOARD)], h=2.0, build_axis="z",
+              supports=[dict(name="bumpers", type="spring", k=[100, 100, 1000], where={"plane": {"axis": "z", "at": "min"}}), dict(type="fixed", dofs="xy", where=top)],
+              loads=[dict(displacement=[None, None, -0.2], where=top)], modal=dict(masses=[dict(kg=7, where=top)], modes=3))
+    r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; d = r["displacement"][0]; f = -d["force_N"][2]; x = r["strength"]["median"]["first_failure_N"] / r["applied_load_N"]
+    assert 0 < f < 200 and r["reactions_N"]["bumpers"][2] == pytest.approx(f, rel=1e-3) and r["applied_load_N"] == pytest.approx(f, abs=0.01) and r["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05)
+    assert d["first_failure_mm"] == [None, None, pytest.approx(-0.2 * x, rel=1e-3)] and r["contact"]["force_N"] == pytest.approx(f, rel=1e-2)
+    assert r["parts"]["board"] == dict(mass_g=pytest.approx(0.65e-3 * 1200, abs=0.01), material="isotropic") and all(h["part"] == "foot" for h in r["hot_spots"])
+    m = r["modal"]; hz = m["frequencies_Hz"]; assert len(hz) == 3 and hz == sorted(hz) and m["mass_kg"] == pytest.approx(7 + r["mass_g"] / 1000, abs=1e-3) and r["_modes"]["shapes"].shape[::2] == (3, 3)
+    with pytest.raises(ValueError, match="fixed, push_only or spring"): C.run(dict(cs, supports=[dict(type="sprung", where=top)]), str(tmp_path), log=lambda *x: None)

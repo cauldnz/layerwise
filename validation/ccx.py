@@ -14,11 +14,13 @@ def engineering_constants(mat, b, scale=1.0):
 def _material(f, name, c):
     f.write(f"*MATERIAL, NAME={name}\n*ELASTIC, TYPE=ENGINEERING CONSTANTS\n" + ", ".join(f"{v:.9g}" for v in c[:8]) + f",\n{c[8]:.9g}, 0\n")
 
-def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False, contact=None, orient=None):
+def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False, contact=None, orient=None, ubar=None, spring=None, mass=None, freq=0):
     """sets: {name: element index array}; mats: {name: 9 engineering constants}; fixed_dofs, F in our 3*node+dir numbering.
     orient: {name: 3x3 whose first two columns are the material's axes 1 and 2 in global coordinates} (default: global).
     wall: (node ids, axis, side, faces) for a push-only support: the wall lies on the +side (1) or -side (-1) of those nodes;
-    faces is a list of (element index, ccx face label) that make up the part's contact surface."""
+    faces is a list of (element index, ccx face label) that make up the part's contact surface.
+    ubar, spring, mass: one value per dof as in fea.Model.solve (held displacement, N/mm to ground, tonnes); freq: how
+    many natural frequencies to find, in place of the static step, with `mass` as point masses and no other density."""
     with open(path, "w") as f:
         f.write("*NODE, NSET=NALL\n"); f.writelines(f"{i + 1}, {p[0]:.9g}, {p[1]:.9g}, {p[2]:.9g}\n" for i, p in enumerate(X))
         for name, idx in sets.items():
@@ -39,12 +41,24 @@ def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=N
         if contact is not None:                                              # two face lists, (element, label) each: slave, master
             for nm, faces in zip(("SA", "SB"), contact): f.write(f"*SURFACE, NAME={nm}\n"); f.writelines(f"{e + 1}, {lab}\n" for e, lab in faces)
             f.write("*CONTACT PAIR, INTERACTION=PARTS, TYPE=SURFACE TO SURFACE\nSA, SB\n*SURFACE INTERACTION, NAME=PARTS\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n1.e5\n")
+        eid = len(elems) + 2
+        for kind, card, v in (("SPRING1", "SPRING", spring), ("MASS", "MASS", mass)):   # one element per node and dof, grouped by value
+            for d in range(3 if v is not None and kind == "SPRING1" else 1 if v is not None else 0):
+                for i, val in enumerate(np.unique(v[d::3][v[d::3] > 0])):
+                    nm = f"{kind[0]}{d}_{i}"; f.write(f"*ELEMENT, TYPE={kind}, ELSET={nm}\n")
+                    for n in np.nonzero(v[d::3] == val)[0]: f.write(f"{eid}, {n + 1}\n"); eid += 1
+                    f.write(f"*{card}, ELSET={nm}\n" + (f"{d + 1}\n" if kind == "SPRING1" else "") + f"{val:.12g}\n")
         for name, c in mats.items():
             _material(f, name, c); R = (orient or {}).get(name)
+            if freq: f.write("*DENSITY\n1e-20\n")
             if R is not None: f.write(f"*ORIENTATION, NAME=O{name}\n" + ", ".join(f"{v:.9g}" for v in list(R[:, 0]) + list(R[:, 1])) + "\n")
             f.write(f"*SOLID SECTION, ELSET={name}, MATERIAL={name}" + (f", ORIENTATION=O{name}\n" if R is not None else "\n"))
-        f.write("*BOUNDARY\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, 0\n" for d in np.unique(fixed_dofs))
-        f.write("*STEP\n*STATIC\n*CLOAD\n"); nz = np.nonzero(F)[0]; f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz)
+        fixed_dofs = np.unique(fixed_dofs); moved = fixed_dofs[ubar[fixed_dofs] != 0] if ubar is not None else fixed_dofs[:0]
+        f.write("*BOUNDARY\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, 0\n" for d in np.setdiff1d(fixed_dofs, moved))
+        if freq: f.write(f"*STEP\n*FREQUENCY\n{freq}\n*END STEP\n"); return
+        f.write("*STEP\n*STATIC\n"); nz = np.nonzero(F)[0]
+        if len(moved): f.write("*BOUNDARY\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, {ubar[d]:.12g}\n" for d in moved)
+        if len(nz): f.write("*CLOAD\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz)
         if pressure is not None: f.write("*DLOAD\n"); f.writelines(f"{e + 1}, P{lab[1:]}, {pressure[1]:.9g}\n" for e, lab in pressure[0])
         f.write("*NODE PRINT, NSET=NALL\nU\n" + ("*NODE PRINT, NSET=NALL\nRF\n" if forces else "") + "*EL PRINT, ELSET=EALL, GLOBAL=YES\nS\n*END STEP\n")
         if buckle: f.write(f"*STEP\n*BUCKLE\n{buckle}\n*CLOAD\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz); f.write("*END STEP\n")
@@ -57,11 +71,14 @@ def run(path, threads=2):
 
 def read_dat(dat, nn, ne, nip):
     """nodal displacements (nn x 3), element stress averaged over its integration points (ne x 6, ours order xx yy zz xy yz zx),
-    buckling factors."""
-    U = np.zeros((nn, 3)); S = np.zeros((ne, 6)); mode = None; fac = []; read_dat.RF = RF = np.zeros((nn, 3))
+    buckling factors. read_dat.RF: reaction forces; read_dat.hz: natural frequencies."""
+    U = np.zeros((nn, 3)); S = np.zeros((ne, 6)); mode = None; fac = []; read_dat.RF = RF = np.zeros((nn, 3)); read_dat.hz = hz = []
     for line in open(dat):
         t = line.split()
         if not t: continue
+        if "".join(t).startswith("EIGENVALUEOUTPUT"): mode = "e"; continue
+        if "".join(t).startswith("PARTICIPATION"): mode = None; continue
+        if mode == "e" and len(t) == 5 and t[0].isdigit(): hz.append(float(t[3])); continue
         if t[0] == "displacements": mode = "u"; continue
         if t[0] == "forces": mode = "f"; continue
         if t[0] == "stresses": mode = "s"; S[:] = 0; continue                 # a contact run prints every increment: keep the last
@@ -75,16 +92,17 @@ def read_dat(dat, nn, ne, nip):
         if mode == "s" and len(t) == 8: sxx, syy, szz, sxy, sxz, syz = [float(v) for v in t[2:]]; S[int(t[0]) - 1] += np.array([sxx, syy, szz, sxy, syz, sxz]) / nip
     return U, S, fac
 
-def same_mesh(M, fixed, F, buckle=0, workdir=None, wall=None, contact=None):
+def same_mesh(M, fixed, F, buckle=0, workdir=None, wall=None, contact=None, **more):
     """Solve model M (layerwise.fea.Model) in ccx on the identical mesh: one element set per class of M, each with its
     own engineering constants in the print's axes and a CalculiX *ORIENTATION that points those axes (build axis, bead
-    direction). Returns u (as ours), centre stress in global axes, buckling factors."""
+    direction). Returns u (as ours), centre stress in global axes, buckling factors. more: ubar, spring, mass, freq, forces.
+    An isotropic part goes through the same route: its three moduli are equal."""
     from layerwise import fea
     d = workdir or tempfile.mkdtemp(); p = os.path.join(d, "same.inp"); sets, mats, orient = {}, {}, {}
     for i, c in enumerate(M.classes):
         E, nu, G = fea.ortho(M.parts[c["part"]]["mat"], c["angle"] is not None); nm = f"C{i}"
         sets[nm] = np.nonzero(M.ecls == i)[0]; mats[nm] = [c["scale"] * e for e in E] + list(nu) + [c["scale"] * g for g in G]; orient[nm] = c["R"]
-    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall, contact=contact, orient=orient); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
+    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall, contact=contact, orient=orient, **more); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
     return U.ravel(), S, fac
 
 HEX_FACE = {(0, -1): "S6", (0, 1): "S4", (1, -1): "S3", (1, 1): "S5", (2, -1): "S1", (2, 1): "S2"}
