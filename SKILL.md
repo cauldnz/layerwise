@@ -24,7 +24,8 @@ the run and says so.
 
 1. **Get the facts from the user.** How the part is held (screws, a wall, a clamp). Where the load goes, in newtons,
    and which way. The slicer settings: walls, top and bottom layers, infill, layer height. If the print orientation
-   is not decided, run all three.
+   is not decided, run all three. Each result says whether that orientation `needs_supports`; read it before
+   choosing one, because the ranking is on strength alone.
 2. **Inspect the mesh:** `layerwise inspect part.stl` (or `.3mf`). It prints the bounds, the round holes on each outer
    face with centre and diameter, a suggested grid size, and saves three labelled views in the folder you run it from
    (`--out DIR` to put them elsewhere). For a 3MF it also lists the objects and the slicer settings in the file. A 3MF
@@ -38,7 +39,8 @@ the run and says so.
    arrow labelled in newtons with its head at the centre of the patch it is spread over. Filled marks are on the near
    side of the part, hollow ones on the far side. A load that lands on a face you did not mean (an underside, a side
    face) shows here. Fix the selectors until it is right.
-5. **Run it:** `layerwise run case.json`. It prints the element count and a time estimate first, then progress. Runs
+5. **Run it:** `layerwise run case.json`. It prints the element count and a time for one solve first, then progress.
+   A push-only support or contact repeats the solve, often many times: go by how long the first orientation took. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
    into the same folder overwrites the first. A key the case schema does not know stops the run.
@@ -109,7 +111,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   listing can differ, so check). Infill is modelled by density only, not pattern.
 - `h`: grid size in mm. Use at least 6 across the thinnest loaded member. The numbers move a few percent either way
   with grid size, and not always downwards as the grid gets finer, so only compare runs made at the same `h` and
-  trust rankings over values. `--grid-spread` measures the noise. Time is about 1 s per 850 elements per orientation.
+  trust rankings over values. `--grid-spread` measures the noise. One solve takes about a second per 13,000
+  elements with the core on two threads, and per 850 without it.
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
   `radius`, optional `from` / `to` along the axis; only the two `center` values across the axis are used),
@@ -140,7 +143,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   skipped plastic is working (1 = the reported limit), where, and beside which support or load. Much of the time
   that peak is the unreal stress at a rigid support. But when it is beside a support that really bears over an
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
-  warns above 1.2, and modelling the other body as a fixture part with contact settles it.
+  warns when the peak is above 1.2 and beside a push-only support, and modelling the other body as a fixture part with contact settles it.
 - `"buckling": true` adds the load at which a thin member bows out.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
   sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
@@ -181,6 +184,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 
 `results.json` is a list with one entry per build orientation. Each entry has:
 
+- `needs_supports` and `overhang_area_mm2`: whether this orientation has plastic hanging in the air, read off the
+  grid: anything with nothing under it within 45 degrees, less spans up to `bridge_mm` (default 10) that have
+  plastic at both ends. 5 mm2 or more sets the flag. The part is always simulated without supports. It is a flag,
+  not a support plan, and it cannot see an overhang smaller than a grid cell.
+- `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). Without
+  `slice`, a change to one of these may not show; `compare` warns when two runs differ in one.
+- `solve_s`: how long this orientation took.
 - `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
 - `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
   with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.

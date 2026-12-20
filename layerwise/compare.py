@@ -68,6 +68,9 @@ def compare(A, B):
         if ha and hb:
             same, d, q = _spot(ha, hb, a["grid_mm"]); out.append(f"hot spot: A {q['at_mm']} {q['kind']}, B {hb[0]['at_mm']} {hb[0]['kind']}: " + ("same place" if same else f"moved {d:.0f} mm"))
         if not same_h: out.append(f"WARNING: grids differ ({a['grid_mm']} and {b['grid_mm']} mm), so these differences are not design differences. Rerun at one h.")
+        blind = sorted(set(a.get("unresolved_print_settings", [])) | set(b.get("unresolved_print_settings", [])))
+        if blind and any(a.get("print", {}).get(k) != b.get("print", {}).get(k) for k in blind): out.append(f"WARNING: the runs differ in {', '.join(blind)}, which are thinner than one grid cell here, so the grid cannot show that change. Use \"slice\": true.")
+        if a.get("needs_supports") != b.get("needs_supports") and "needs_supports" in a and "needs_supports" in b: out.append(f"note: {'A' if a['needs_supports'] else 'B'} needs supports in this orientation and the other does not.")
         sa, sb = a.get("material_source"), b.get("material_source")
         if sa != sb: out.append(f"WARNING: the two runs used different material figures ({sa} and {sb}).")
         src = "noise: measured grid_shift (same grid size, grid moved a quarter cell)" if shift else "noise: measured grid_spread" if ga or gb else "noise: defaults, no grid_shift or grid_spread in either file"

@@ -7,14 +7,14 @@ coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer 
 import difflib, json, os, time, numpy as np, scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, library, sensitivity, gcode as G
+from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "block_mm", "view", "keep", "name", "notes"},
+                 "exclude_radius", "block_mm", "bridge_mm", "view", "keep", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
@@ -138,8 +138,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h, mesh.bounds[0] - shift * h if shift else None); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
-    rate = 12000 if fea.core_path() else 850                                 # elements per second: Rust core, or the Python solver
-    log(f"{ne} elements at h = {h} mm; expect roughly {max(5, round(ne / rate / 5) * 5)} s per orientation" + ("; buckling adds several times that" if case.get("buckling") else "") + ("; consider a larger h" if ne > 150000 else ""))
+    rate = 6500 * (os.cpu_count() or 2) if fea.core_path() else 850          # elements per second for one solve: measured on the examples (two threads, 15,000 to 54,000 elements), or the Python solver
+    again = any(s.get("type") == "push_only" for s in case.get("supports", [])) or "parts" in case or case.get("contact", {}).get("reach", 0) > 0; sec = ne / rate
+    log(f"{ne} elements at h = {h} mm; about {sec:.0f} s per orientation for one solve" if sec >= 1.5 else f"{ne} elements at h = {h} mm; a second or two per orientation for one solve")
+    if again: log("  a push-only support or contact between parts repeats the solve until the bearing patch settles: on the examples 3 to 20 times that, more above 50,000 elements. The first orientation's time is the guide for the rest.")
+    if case.get("buckling") or ne > 150000: log("  " + "; ".join(x for x in ("buckling adds several times that" if case.get("buckling") else "", "consider a larger h" if ne > 150000 else "") if x))
     material = fea.resolve_material; kind = lambda m: m.get("family", "isotropic" if m.get("isotropic") else "custom")
     mat = material(case.get("material", "PETG")); cp = case.get("print", {})
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
@@ -151,7 +154,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     elif want and ("parts" in case or not fea.core_path() or not slicer.find()):
         log("not slicing (" + ("several parts" if "parts" in case else "needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
-        solid, lo, pr = est; sliced = None
+        solid, lo, pr = est; sliced = None; tb = time.time()
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
         elif want: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
         if sliced:
@@ -213,6 +216,13 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced else "grid", applied_load_N=round(P, 2),
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
+        lab = np.asarray(M.solid).astype(int); bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
+        res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS)
+        if not sliced:                                                       # print settings thinner than a cell: the wall and infill estimate cannot see them
+            blind = [k for k, t in (("walls", pr["walls"] * pr["line"]), ("top", pr["top"] * pr["layer"]), ("bottom", pr["bottom"] * pr["layer"])) if t < h - 1e-9]
+            if blind:
+                res["unresolved_print_settings"] = blind
+                if b == builds[0] and "walls" in blind: log(f"  WARNING: the walls ({pr['walls'] * pr['line']:.2f} mm) are thinner than one {h:g} mm cell, so the grid rounds them: one wall more or less will not show. Use \"slice\": true or a smaller h to see it.")
         if own: res["parts"] = {nm: dict(mass_g=round(g, 2), material=kind(q["mat"]), **({} if q["mat"].get("isotropic") else {"build_axis": "xyz"[q["b"]]}), **({"fixture": True} if i in fixt else {})) for i, (nm, g, q) in enumerate(zip(names, M.part_mass, M.parts))}
         if fixt: res["fixtures"] = dict(parts=[names[i] for i in fixt], mass_g=round(sum(float(M.part_mass[i]) for i in fixt), 2), note="left out of mass, the strength check, hot spots, idle share and the add/remove regions")
         if M.aligned.any(): res["bead"] = dict(aligned_share_of_shell=sliced["aligned_share_of_shell"], note="cells with one clear bead direction are stiff and strong along it; across-bead figures are assumptions, see materials")
@@ -254,7 +264,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if skipped.any():
             wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] != "keep"), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))
             res["excluded_peak"] = dict(utilisation=round(float(wk[e] * med["first_failure_N"] / max(P, 1e-12)), 2), at_mm=[round(float(v), 1) for v in M.ec[e]], beside=beside["name"], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer")
-            if res["excluded_peak"]["utilisation"] > 1.2:
+            if res["excluded_peak"]["utilisation"] > 1.2 and beside["kind"] == "push_only":      # beside a screw or a clamp the peak is the rigid support's own doing; beside a bearing surface it may be real
                 res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the {ex:g} mm zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
                                                    "If that support or load bears on the part over an area in real life, the weak place may be there and the quoted load too high.")
                 log("  WARNING: " + res["excluded_peak"]["warning"])
@@ -262,7 +272,8 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if case.get("buckling"):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
-        res["seconds"] = round(time.time() - t0, 1); res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
+        res["seconds"] = round(time.time() - t0, 1); res["solve_s"] = round(time.time() - tb, 1); log(f"  build {b} took {res['solve_s']:.0f} s")
+        res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
         if sliced: res["gcode"] = sliced["gcode"]
         res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks, setup=setup); out.append(res)
     return out
