@@ -40,6 +40,8 @@ real CC BY models to try it on.
 - **The slicer's own print.** With `"slice": true` in the case it runs Bambu Studio, Orca or PrusaSlicer itself, once
   per build orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without
   a slicer it says so and uses the estimate. `"bead": true` also uses the direction each wall line runs in.
+- **Named load cases.** `"load_case": {"type": "wall_hook", ...}` sets up the screws, wall and load for ten common
+  kinds of part; `layerwise expand` shows what it wrote. [Why these ten](docs/load-cases.md).
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, and a smooth score for telling
   whether a small change helped.
 

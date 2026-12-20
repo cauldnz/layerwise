@@ -6,7 +6,7 @@ coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer 
 (slicer.py). The result is a prediction, not a rating."""
 import json, os, time, numpy as np
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, gcode as G
+from . import fea, materials, slicer, library, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -52,7 +52,7 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
 def run(case, base=".", log=print):
-    t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+    case = library.expand(case, base); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object", 0), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
         lo = np.min([m.bounds[0] for m, _ in loaded], 0); n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))

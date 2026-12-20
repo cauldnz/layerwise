@@ -1,0 +1,9 @@
+{
+  "mesh": "riser.stl",
+  "h": 1.5,
+  "build_axis": "z",
+  "material": "PETG",
+  "print": {"walls": 3, "line": 0.42, "top": 4, "bottom": 3, "layer": 0.2, "infill": 0.15},
+  "load_case": {"type": "foot", "floor": "z min", "force": 1000},
+  "view": "y"
+}

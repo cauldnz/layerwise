@@ -1,0 +1,9 @@
+{
+  "mesh": "carabiner.stl",
+  "h": 0.75,
+  "build_axis": "z",
+  "material": "PETG",
+  "print": {"walls": 4, "line": 0.42, "top": 5, "bottom": 4, "layer": 0.2, "infill": 0.25},
+  "load_case": {"type": "tension_link", "axis": "y"},
+  "view": "z"
+}

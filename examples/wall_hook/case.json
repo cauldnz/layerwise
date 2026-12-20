@@ -1,0 +1,9 @@
+{
+  "mesh": "wall_hook.stl",
+  "h": 0.75,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 3, "line": 0.42, "top": 4, "bottom": 3, "layer": 0.2, "infill": 0.15},
+  "load_case": {"type": "wall_hook", "wall": "z min", "down": "+y", "at": 15, "fixing": "face"},
+  "view": "x"
+}
