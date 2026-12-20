@@ -39,6 +39,8 @@ load case.
 | `lug` | pulley brackets, hinge leaves, eyes | screws in the base | pulled through the pin hole |
 | `lever` | wrenches, cranks, tyre levers, knob wings | the hub hole, or one end in the hand | pushed sideways at the far end |
 | `beam` | hanger bars, bridges, shelves between supports | both ends | pressed at mid-span |
+| `j_hook` | S hooks, bungee and strap hooks, anything hung on a bar or rail | the inside of the bend, on the bar | pulled away from the bar at the other end |
+| `over_edge_hook` | shower-screen and over-door hooks, shelf-edge and cubicle hangers | the panel: its edge and both faces, pushing only | on the cradle, straight down or tugged outwards |
 
 ## Left out
 
@@ -57,3 +59,8 @@ load case.
 - `foot` bonds the floor face, so a foot that would rock or lift is not seen.
 - `clip` splits the jaws at the middle of the part unless `split` says where the slot is.
 - `lug` and `beam` have run only on test blocks, not on a published model yet.
+- `j_hook` and `over_edge_hook` do not find their own geometry: the bar's centre and radius, and the slot's seat and
+  two faces, are coordinates you read off `layerwise inspect` or the CAD. Check them with `--dry-run`.
+- `j_hook` holds the bar seat rigidly, so a hook that would open and slide off the bar is not seen.
+- `over_edge_hook` runs one direction at a time. Run it straight down and again with `"tug": 45`, and take the lower:
+  the tug usually governs, because the hook pivots on the panel's edge. The panel is rigid and frictionless.

@@ -4,7 +4,7 @@ bounds and the screw holes `layerwise inspect` finds. `layerwise expand case.jso
 Words used in the parameters: a face is "x max", "z min", ... (a side of the part's bounding box); a direction is
 "-z", "+x", ...; an axis is "x", "y" or "z". Distances are in mm. `force` is the total load in newtons (default 100).
 docs/load-cases.md says what each case stands for and why these ten were chosen."""
-import os, numpy as np, trimesh
+import math, os, numpy as np, trimesh
 
 AX = {"x": 0, "y": 1, "z": 2}
 
@@ -116,11 +116,40 @@ def beam(P, lc, F):
             [{"force": vec(d, F), "where": surf(P.band(a, "min", at - w, at + w))}])
 
 # name: (function, required parameters, optional parameters)
+def j_hook(P, lc, F):
+    """A hook hung on a round bar and pulled away from it. The bar bears on the inside of the bend over the arc facing
+    the pull, held there as a screw would be (a curved seat cannot be a push-only plane). The pull goes on `grip`, a
+    selector for where the cord or strap bears, or by default on the last `bite` mm of the part along the pull."""
+    bar = lc["bar"]; d = lc["pull"]; a = AX[d[-1]]; s = -1.0 if d[0] == "-" else 1.0; ba = AX[bar["axis"]]; c = [0.0, 0.0, 0.0]; o = [i for i in range(3) if i != ba]
+    for i, v in zip(o, bar["center"][-2:] if len(bar["center"]) == 2 else [bar["center"][i] for i in o]): c[i] = float(v)
+    r = float(bar["radius"]); near, far = c[a] - s * 0.85 * r, c[a] - s * (r + 2 * P.h)                    # the side of the bar away from the pull
+    seat = {"all": [{"cylinder": {"axis": bar["axis"], "center": c, "radius": round(r + 0.8 * P.h, 2)}}, P.box(**{"xyz"[a]: (near, far)}), {"surface": True}]}
+    grip = lc["grip"] if "grip" in lc else surf(P.band(a, "max" if s > 0 else "min", 0, float(lc.get("bite", max(3.0, 2 * P.h)))))
+    return [{"name": "bar", "type": "fixed", "where": seat}], [{"name": "pull", "force": vec(d, F), "where": grip}]
+
+def over_edge_hook(P, lc, F):
+    """A hook that hangs over the edge of a panel (a shower screen, a door, a shelf): a slot sits over the edge and a
+    cradle hangs to one side. The panel can only push: up on the closed end of the slot (`seat`, the coordinate along
+    `down`) and outwards on each slot face (`panel`, the two coordinates along `across`). A patch on the seat stops
+    it sliding along the edge. The load sits on the cradle between the two `cradle` coordinates along `across`;
+    `"tug": 45` turns it that many degrees away from the panel, which is often the governing case."""
+    d = lc["down"]; da = AX[d[-1]]; s = -1.0 if d[0] == "-" else 1.0; ax = AX[lc["across"]]; a0, a1 = sorted(float(v) for v in lc["panel"]); seat = float(lc["seat"]); third = "xyz"[3 - da - ax]
+    slot = P.box(**{"xyz"[ax]: (a0 - 0.01, a1 + 0.01)})["box"]; deep = P.box(**{"xyz"[da]: (seat, P.hi[da] + 1.0 if s > 0 else P.lo[da] - 1.0)})["box"]
+    edge = {"plane": {"axis": "xyz"[da], "at": seat}, "box": slot, "surface": True}
+    sup = [{"name": "panel edge", "type": "push_only", "pushes": against(d), "where": edge},
+           {"name": "panel face 1", "type": "push_only", "pushes": "-" + lc["across"], "where": {"plane": {"axis": lc["across"], "at": a0}, "box": deep, "surface": True}},
+           {"name": "panel face 2", "type": "push_only", "pushes": "+" + lc["across"], "where": {"plane": {"axis": lc["across"], "at": a1}, "box": deep, "surface": True}},
+           {"name": "along the edge", "type": "fixed", "dofs": third, "where": edge}]
+    c0, c1 = sorted(float(v) for v in lc["cradle"]); t = math.radians(float(lc.get("tug", 0.0))); out = 1.0 if 0.5 * (c0 + c1) > 0.5 * (a0 + a1) else -1.0
+    f = [0.0, 0.0, 0.0]; f[da] = s * F * math.cos(t); f[ax] = out * F * math.sin(t)
+    return sup, [{"name": "load on the cradle", "force": [round(v, 6) for v in f], "where": sits_on(P.box(**{"xyz"[ax]: (c0, c1)}), d)}]
+
 CASES = {"shelf_bracket": (shelf_bracket, ["wall", "down"], ["at", "fixing"]), "wall_hook": (wall_hook, ["wall", "down"], ["at", "fixing"]),
          "cantilever_arm": (cantilever_arm, ["wall", "down"], ["from", "to", "fixing"]), "pull_handle": (pull_handle, ["base"], ["grip", "pull", "fixing"]),
          "tension_link": (tension_link, [], ["axis", "bite"]), "clip": (clip, ["mouth", "opens"], ["action", "depth", "split"]),
          "foot": (foot, ["floor"], []), "lug": (lug, ["base", "pin", "pull"], ["fixing"]),
-         "lever": (lever, ["pivot"], ["held", "held_length", "grip", "push"]), "beam": (beam, ["down"], ["span", "seat", "at"])}
+         "lever": (lever, ["pivot"], ["held", "held_length", "grip", "push"]), "beam": (beam, ["down"], ["span", "seat", "at"]),
+         "j_hook": (j_hook, ["bar", "pull"], ["grip", "bite"]), "over_edge_hook": (over_edge_hook, ["down", "across", "panel", "seat", "cradle"], ["tug"])}
 
 def expand(case, base="."):
     """The case with its load_case written out as supports and loads (put ahead of any the case already lists)."""
@@ -132,4 +161,5 @@ def expand(case, base="."):
     sup, loads = fn(Part(case, base), lc, float(lc.get("force", 100.0))); out = {k: v for k, v in case.items() if k != "load_case"}
     out["supports"] = sup + case.get("supports", []); out["loads"] = loads + case.get("loads", [])
     if kind == "foot": out.setdefault("buckling", True)
+    if kind == "over_edge_hook": out.setdefault("exclude_bearing_only", True)   # most of each slot face lifts off, and the weak place is beside it
     return out

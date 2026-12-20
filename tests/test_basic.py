@@ -548,3 +548,27 @@ def test_walls_thinner_than_a_cell_are_flagged(tmp_path):
     assert "walls" in a["unresolved_print_settings"] and any("thinner than one 1.5 mm cell" in s for s in said) and a["mass_g"] == b["mass_g"]     # issue #20: 2 and 3 walls give the same grid
     for q in (a, b): q.pop("_fields")
     assert "cannot show that change" in X.compare([a], [b]) and a["solve_s"] >= 0
+
+# ---- hooks
+
+def test_over_edge_hook_bears_on_the_panel_and_tugs_outward(tmp_path):
+    """A saddle over a 10 mm panel with a cradle arm to one side."""
+    import trimesh
+    from layerwise import case as C
+    top = trimesh.creation.box([18, 16, 4]); top.apply_translation([9, 8, 38]); inner = trimesh.creation.box([4, 16, 20]); inner.apply_translation([2, 8, 26]); outer = trimesh.creation.box([4, 16, 36]); outer.apply_translation([16, 8, 18])
+    arm = trimesh.creation.box([20, 16, 4]); arm.apply_translation([26, 8, 2]); lip = trimesh.creation.box([4, 16, 10]); lip.apply_translation([34, 8, 5]); trimesh.boolean.union([top, inner, outer, arm, lip]).export(tmp_path / "saddle.stl")
+    c = dict(mesh="saddle.stl", h=1.0, build_axis="y", load_case=dict(type="over_edge_hook", down="-z", across="x", panel=[4, 14], seat=36, cradle=[20, 30], force=50))
+    r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; R = r["reactions_N"]; g = {q["name"]: q for q in r["groups"]}
+    assert R["panel edge"][2] == pytest.approx(50.0, abs=0.1) and R["panel face 2"][0] == pytest.approx(-R["panel face 1"][0], abs=0.1) and R["panel face 2"][0] > 1          # hangs on the edge; the two faces resist the turning
+    assert g["load on the cradle"]["box_mm"][0][2] == g["load on the cradle"]["box_mm"][1][2] == 4.0 and [g[k]["pushes"] for k in ("panel edge", "panel face 1", "panel face 2")] == ["+z", "-x", "+x"]
+    c["load_case"]["tug"] = 45; t = C.run(c, str(tmp_path), log=lambda *a: None)[0]
+    assert t["groups"][-1]["force_N"] == pytest.approx([35.355, 0, -35.355], abs=1e-3) and t["reactions_N"]["panel edge"][2] == pytest.approx(35.36, abs=0.1) and t["first_failure_N"] < r["first_failure_N"]   # the outward tug governs
+
+def test_j_hook_on_a_bar(tmp_path):
+    import trimesh
+    from layerwise import case as C
+    ring = trimesh.creation.annulus(8, 13, 10); ring.apply_translation([0, 40, 5]); cut = trimesh.creation.box([14, 30, 12]); cut.apply_translation([-9, 28, 5]); shank = trimesh.creation.box([5, 44, 10]); shank.apply_translation([10.5, 18, 5])
+    trimesh.boolean.union([trimesh.boolean.difference([ring, cut]), shank]).export(tmp_path / "j.stl")
+    c = dict(mesh="j.stl", h=1.0, build_axis="z", load_case=dict(type="j_hook", bar=dict(axis="z", center=[0, 40], radius=8), pull="-y", force=60))
+    r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; g = {q["name"]: q for q in r["groups"]}
+    assert r["reactions_N"]["bar"][1] == pytest.approx(60.0, abs=0.1) and g["bar"]["box_mm"][0][1] >= 46.5 and g["pull"]["box_mm"][1][1] <= 0 + 3.01 and r["first_failure_N"] > 0   # bears on the top of the bend, pulled at the shank's end

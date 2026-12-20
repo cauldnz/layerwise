@@ -79,6 +79,8 @@ are kept and added.
 | `lug` | `base`, `pin`, `pull` | `fixing` | Screws in the base, load on the wall of the largest hole along the `pin` axis. |
 | `lever` | `pivot` | `held`, `held_length`, `grip`, `push` | Hub hole along `pivot` held, or the `held` end gripped; pushed sideways at the far end. |
 | `beam` | `down` | `span`, `seat`, `at` | Both ends seated, load at mid-span (`at` is a fraction of the span). |
+| `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
+| `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: run both and take the lower. |
 
 `"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,
 write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) has the reasoning and the weak points.
@@ -139,7 +141,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   contact are as the static solve left them, so the case still needs its loads. Shapes go to
   `results/modes_build_<axis>.npz`. Without the Rust core this factorises the matrix: small models only.
 - `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
-  because a rigid support makes the stress there unreal. The result's `excluded_peak` says how hard the worst
+  because a rigid support makes the stress there unreal. `"exclude_bearing_only": true` skips, for push-only
+  supports, only the plastic beside nodes that end up bearing, so plastic beside the part that lifted off is checked.
+  `over_edge_hook` turns it on. It is off elsewhere because on a screwed bracket it lowers the answer a lot (see
+  validation/README.md) and which is nearer the truth has not been measured. The result's `excluded_peak` says how hard the worst
   skipped plastic is working (1 = the reported limit), where, and beside which support or load. Much of the time
   that peak is the unreal stress at a rigid support. But when it is beside a support that really bears over an
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
