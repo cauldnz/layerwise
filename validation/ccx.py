@@ -14,7 +14,7 @@ def engineering_constants(mat, b, scale=1.0):
 def _material(f, name, c):
     f.write(f"*MATERIAL, NAME={name}\n*ELASTIC, TYPE=ENGINEERING CONSTANTS\n" + ", ".join(f"{v:.9g}" for v in c[:8]) + f",\n{c[8]:.9g}, 0\n")
 
-def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False):
+def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=None, pressure=None, forces=False, contact=None):
     """sets: {name: element index array}; mats: {name: 9 engineering constants}; fixed_dofs, F in our 3*node+dir numbering.
     wall: (node ids, axis, side, faces) for a push-only support: the wall lies on the +side (1) or -side (-1) of those nodes;
     faces is a list of (element index, ccx face label) that make up the part's contact surface."""
@@ -35,6 +35,9 @@ def write_inp(path, X, elems, etype, sets, mats, fixed_dofs, F, buckle=0, wall=N
             f.write("*SURFACE, NAME=SWALL\n" + f"{e0 + 1}, S1\n" + "*SURFACE, NAME=SPART\n"); f.writelines(f"{e + 1}, {lab}\n" for e, lab in faces)
             f.write("*CONTACT PAIR, INTERACTION=WALL, TYPE=SURFACE TO SURFACE\nSPART, SWALL\n*SURFACE INTERACTION, NAME=WALL\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n1.e5\n")
             f.write("*MATERIAL, NAME=BLOCK\n*ELASTIC\n210000, 0.3\n*SOLID SECTION, ELSET=EBLOCK, MATERIAL=BLOCK\n*BOUNDARY\nNBLOCK, 1, 3, 0\n")
+        if contact is not None:                                              # two face lists, (element, label) each: slave, master
+            for nm, faces in zip(("SA", "SB"), contact): f.write(f"*SURFACE, NAME={nm}\n"); f.writelines(f"{e + 1}, {lab}\n" for e, lab in faces)
+            f.write("*CONTACT PAIR, INTERACTION=PARTS, TYPE=SURFACE TO SURFACE\nSA, SB\n*SURFACE INTERACTION, NAME=PARTS\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n1.e5\n")
         for name, c in mats.items(): _material(f, name, c); f.write(f"*SOLID SECTION, ELSET={name}, MATERIAL={name}\n")
         f.write("*BOUNDARY\n"); f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, 0\n" for d in np.unique(fixed_dofs))
         f.write("*STEP\n*STATIC\n*CLOAD\n"); nz = np.nonzero(F)[0]; f.writelines(f"{d // 3 + 1}, {d % 3 + 1}, {F[d]:.12g}\n" for d in nz)
@@ -68,12 +71,12 @@ def read_dat(dat, nn, ne, nip):
         if mode == "s" and len(t) == 8: sxx, syy, szz, sxy, sxz, syz = [float(v) for v in t[2:]]; S[int(t[0]) - 1] += np.array([sxx, syy, szz, sxy, syz, sxz]) / nip
     return U, S, fac
 
-def same_mesh(M, fixed, F, buckle=0, workdir=None, wall=None):
+def same_mesh(M, fixed, F, buckle=0, workdir=None, wall=None, contact=None):
     """Solve model M (layerwise.fea.Model) in ccx on the identical mesh. Returns u (as ours), centre stress, buckling factors."""
     d = workdir or tempfile.mkdtemp(); p = os.path.join(d, "same.inp"); shell = M.scale == 1.0
     sets = {"SHELL": np.nonzero(shell)[0]}; mats = {"SHELL": engineering_constants(M.mat, M.b)}
     if (~shell).any(): sets["INFILL"] = np.nonzero(~shell)[0]; mats["INFILL"] = engineering_constants(M.mat, M.b, float(M.scale[~shell][0]))
-    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
+    write_inp(p, M.X, M.en, "C3D8", sets, mats, fixed, F, buckle, wall, contact=contact); dat, out = run(p); same_mesh.log = out; U, S, fac = read_dat(dat, M.nn, len(M.en), 8)
     return U.ravel(), S, fac
 
 HEX_FACE = {(0, -1): "S6", (0, 1): "S4", (1, -1): "S3", (1, 1): "S5", (2, -1): "S1", (2, 1): "S2"}
@@ -108,3 +111,11 @@ def push_only(path, X, elems, etype, sets, mats, fixed_dofs, F, nodes, axis, sid
         if rel.sum() + add.sum() <= max(1, 0.02 * act.sum()): break
         act = (act & ~rel) | add
     return U, S, act
+
+def pair_faces(M, axis):
+    """(upper-part faces, lower-part faces) for CalculiX from M.pairs along one axis: cell faces whose four nodes are all paired."""
+    lo = np.zeros(M.nn, bool); up = np.zeros(M.nn, bool)
+    for a, b, _ in M.pairs:
+        if a % 3 == axis: lo[int(a) // 3] = True; up[int(b) // 3] = True
+    f = lambda on, side: [(int(e), HEX_FACE[(axis, side)]) for e in np.nonzero(on[M.en].sum(1) >= 4)[0]]
+    return f(up, -1), f(lo, 1)

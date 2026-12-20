@@ -38,4 +38,23 @@ too high, and it read stress at element centres only, which put the L-bracket 5%
 its surface contact left the tetrahedral bracket stuck to the wall (5 mm of sag), so the tetrahedral runs use the
 node-by-node push-only loop in `ccx.push_only`, with CalculiX doing each linear solve.
 
+**Two parts in contact** (`two_part_check.py`): a beam lying loose across two pillars, pushed down at mid-span, so it
+bears on the pillars' inner edges and lifts at its ends. CalculiX uses its surface contact on the same mesh.
+
+| Grid | Sag, mm (ours / CalculiX) | Lift-off at the end, mm | Peak stress, MPa | Seconds |
+|---|---|---|---|---|
+| 2 mm | 0.3487 / 0.3452 | 0.1740 / 0.1796 | 19.30 / 19.31 | 0.2 / 1.1 |
+| 1 mm | 0.3237 / 0.3241 | 0.1256 / 0.1265 | 17.80 / 17.83 | 0.8 / 15 |
+| 0.5 mm | 0.3124 / 0.3125 | 0.1262 / 0.1262 | 21.82 / 21.83 | 8 / 435 |
+
+**Buckling in the Rust core** (LOBPCG) gives the same factors as the Python route and CalculiX above.
+
+**G-code.** For the example bracket sliced on its side in Bambu Studio, the reader recovers the slicer's own total to
+five digits (13,820.7 against 13,820.64 mm3). At 0.5 mm, 99.5% of the cells it calls wall or skin are ones our estimate
+also calls shell. The estimate's mass swings with grid size (18.96 g at 1 mm, 15.76 g at 0.5 mm against 17.38 g
+sliced); with G-code the sag moves 3.6% across 1.5, 1.0 and 0.75 mm grids instead of 12%.
+
+Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), and the sideways
+tie that stops loose parts drifting.
+
 None of this says the model matches a real print. It says the sums are done correctly. Broken parts come next.

@@ -94,16 +94,22 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 
 
 class Model:
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print):
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None):
         t0 = time.time(); mat = resolve_material(mat); self.h, self.lo, self.b, self.mat, self.log = h, np.asarray(lo, float), build, mat, log
-        self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y
-        self.shell = solid.copy() if solid_print else as_printed(solid, h, build, pr, 1 if sym_y else None)
+        labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
+        self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None
+        if shell is not None: self.shell = shell & solid                    # from the slicer's G-code
+        elif solid_print: self.shell = solid.copy()
+        else:
+            self.shell = np.zeros_like(solid)
+            for b in range(1, self.nbody + 1): self.shell |= as_printed(labels == b, h, build, pr, 1 if sym_y else None)
         mult = 2 if sym_y else 1
         self.mass = mult * (float("nan") if mat["rho"] is None else mat["rho"]) * h ** 3 * (self.shell.sum() + pr["infill"] * (solid & ~self.shell).sum())
+        if mass is not None: self.mass = mass
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
-        gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k
-        en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1)
-        used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn; self.used = used
+        gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k; NG = int(np.prod(n + 1)); self.NG = NG; self.ebody = labels[ei, ej, ek] - 1
+        en = np.stack([gid(ei + o[0], ej + o[1], ek + o[2]) for o in OFF], 1) + self.ebody[:, None] * NG       # each part keeps its own copy of a shared grid point
+        used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn; self.node_body = used // NG; self.used = used; used = used % NG
         ii = used // ((n[1] + 1) * (n[2] + 1)); jj = (used // (n[2] + 1)) % (n[1] + 1); kk = used % (n[2] + 1)
         self.X = self.lo + h * np.stack([ii, jj, kk], 1)
         self.D = D_matrix(mat, build); self.K0 = Ke(self.D, h); self._K = None
@@ -121,22 +127,62 @@ class Model:
             self._K = sp.csr_matrix(((self.scale[:, None] * self.K0.ravel()[None]).ravel(), (rows, cols)), shape=(nd, nd))
         return self._K
 
-    def _solve_core(self, exe, fixed, F, contact, tol):
-        """Hand the solve to the Rust core: a class per cell (1 shell, 2 infill), one element matrix per class."""
-        n = self.n; nfull = 3 * int(np.prod(n + 1)); dmap = (3 * self.used[:, None] + np.arange(3)).ravel(); t0 = time.time()
-        cls = self.solid.astype(np.uint8); cls[self.solid & ~self.shell] = 2; soft = self.scale[self.scale != 1.0]
-        ke = np.stack([self.K0, (soft[0] if len(soft) else 1.0) * self.K0])
+    def find_pairs(self, clearance=0.0, reach=0.0):
+        """Contact pairs: surface nodes that face each other along a grid axis, on different parts or across a gap in
+        one part. Parts that touch on the grid are paired at `clearance` (their real fit, which the grid cannot see);
+        faces up to `reach` mm apart are paired at their grid distance. Each pair is (lower dof, upper dof, gap): the
+        lower one may not pass the upper one. Frictionless, small sliding."""
+        n = self.n; nb = self.nbody; out = []; look = {int(v): i for i, v in enumerate(self.used)}; NG = self.NG
+        for d in range(3):
+            below = []; above = []
+            for b in range(1, nb + 1):
+                m = np.moveaxis(self.labels == b, d, 0); q = np.zeros((m.shape[0], m.shape[1] + 1, m.shape[2] + 1), bool)
+                q[:, :-1, :-1] |= m; q[:, 1:, :-1] |= m; q[:, :-1, 1:] |= m; q[:, 1:, 1:] |= m
+                lo_ = np.zeros((m.shape[0] + 1,) + q.shape[1:], bool); hi_ = lo_.copy(); lo_[1:] = q; hi_[:-1] = q; below.append(lo_); above.append(hi_)
+            any_b = np.any(below, 0); any_a = np.any(above, 0); idx = np.moveaxis(np.arange(NG).reshape(n + 1), d, 0)
+            def add(pa, ba, pb, bb, gap):
+                for ga, gb in zip(idx[pa], idx[pb]): out.append((3 * look[ba * NG + int(ga)] + d, 3 * look[bb * NG + int(gb)] + d, gap))
+            for a in range(nb):
+                top = below[a] & ~above[a]
+                for b in range(nb):
+                    if b != a: m = top & above[b] & ~below[b]; w = np.nonzero(m); add(w, a, w, b, clearance)
+                free = top & ~any_a; steps = int(reach / self.h + 1e-9)
+                for t in range(1, steps + 1):
+                    if not free[:-t].any(): break
+                    for b in range(nb):
+                        hit = free[:-t] & above[b][t:] & ~any_b[t:]; w = np.nonzero(hit)
+                        if len(w[0]): add(w, a, (w[0] + t, w[1], w[2]), b, t * self.h)
+                    free[:-t] &= ~(any_b[t:] | any_a[t:])
+        self.pairs = out; return out
+
+    def _solve_core(self, exe, fixed, F, contact, tol, buckle=0):
+        """Hand the solve to the Rust core: a class per cell (1 shell, 2 infill), one element matrix per class. Parts
+        are laid side by side along x in one grid, so each keeps its own nodes; contact pairs tie them together."""
+        n0 = self.n; nb = self.nbody; t0 = time.time()
+        k2 = int(min(5, max(2, math.ceil(math.log2(max(n0) / 4))))); cc = 2 ** k2; levels = k2 + 1 if nb > 1 else 0      # parts sit a whole coarsest cell apart,
+        stride = (-(-int(n0[0]) // cc) + 1) * cc if nb > 1 else 0                                                        # so no multigrid level blends two parts
+        n = np.array([(nb - 1) * stride + n0[0], n0[1], n0[2]]); nfull = 3 * int(np.prod(n + 1))
+        g = self.used % self.NG; plane = (n0[1] + 1) * (n0[2] + 1); snode = g + self.node_body * stride * plane; dmap = (3 * snode[:, None] + np.arange(3)).ravel()
+        cls = np.zeros(n, np.uint8)
+        for b in range(nb): part = self.labels == b + 1; c = part.astype(np.uint8); c[part & ~self.shell] = 2; cls[b * stride: b * stride + n0[0]] = c
+        soft = self.scale[self.scale != 1.0]; sf = soft[0] if len(soft) else 1.0
+        ke = np.stack([self.K0, sf * self.K0]); dm = np.stack([self.D, sf * self.D]); pairs = self.pairs or []
+        pr_ = np.zeros(len(pairs), dtype=[("a", "<u8"), ("b", "<u8"), ("g", "<f8")])
+        if pairs: pa = np.array(pairs); pr_["a"] = dmap[pa[:, 0].astype(int)]; pr_["b"] = dmap[pa[:, 1].astype(int)]; pr_["g"] = pa[:, 2]
+        pen = float(os.environ.get("LAYERWISE_PENALTY", 2.0)) * float(self.K0.diagonal().max())
         fx = np.zeros(nfull, np.uint8); fx[dmap[np.asarray(fixed, int)]] = 1; Ff = np.zeros(nfull); Ff[dmap] = F
         cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); sgn = float(contact[1]) if contact is not None else 0.0
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(b"LWS1" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0], "<u4").tobytes() + np.array([tol, sgn], "<f8").tobytes())
-                f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes())
+                f.write(b"LWS2" + np.array([n[0], n[1], n[2], 2, len(cand), 1500, 0, 0, len(pairs), 1 if buckle else 0, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
+                f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(pr_.tobytes())
             run = subprocess.run([exe, pin, pout], capture_output=True, text=True)
             if run.returncode != 0: raise RuntimeError("layerwise-core failed: " + run.stderr[-500:])
             raw = np.fromfile(pout, np.uint8)
-        info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:][dmap].astype(bool)
+        info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:17 * nfull][dmap].astype(bool); o = 17 * nfull
+        if buckle: self.mode = raw[o:o + 8 * nfull].view("<f8")[dmap].copy(); o += 8 * nfull; self.buckling_factors = [f for f in info["buckling"]]; self._bk = u
+        self.closed = raw[o:o + len(pairs)].astype(bool)
         for q in info["passes"]: self.log(f"    core pass {q['pass']}: {q['held']} held, release {q['release']}, add {q['add']}, cg {q['cg']} its, {q['setup_s'] + q['solve_s']:.1f}s")
         self.core_info = info; held = act.copy(); held[np.asarray(fixed, int)] = True
         self.u, self.act, self.R, self.held = u, act, R, held; self.log(f"    core: {info['cg_total']} cg its on {info['threads']} threads, {time.time() - t0:.1f}s")
@@ -150,11 +196,12 @@ class Model:
             B[0::3, 3] = -y; B[1::3, 3] = x; B[1::3, 4] = -z; B[2::3, 4] = y; B[0::3, 5] = z; B[2::3, 5] = -x; self._rbm = B
         return self._rbm
 
-    def solve(self, fixed, F, contact=None, tol=1e-7):
+    def solve(self, fixed, F, contact=None, tol=1e-7, buckle=0):
         """fixed: dof ids held at 0. contact: (candidate dof ids, sign, start ids): the support can only push the part
         in direction sign (active set: release where the support would pull, add where the part penetrates)."""
-        exe = core_path()
-        if exe: return self._solve_core(exe, fixed, F, contact, tol)
+        exe = core_path(); self._last = (fixed, F, contact, tol)
+        if exe: return self._solve_core(exe, fixed, F, contact, tol, buckle)
+        if self.pairs: raise RuntimeError("contact between parts needs the Rust core: cd core && cargo build --release")
         import pyamg
         nd = 3 * self.nn; act = np.zeros(nd, bool); t0 = time.time(); u = np.zeros(nd)
         if contact is not None: cd, sgn, start = contact; act[start] = True
@@ -190,6 +237,10 @@ class Model:
         found directly (largest eigenvalue of -Kg x = (1/f) K x), so no starting guess is needed; `sigma` is ignored.
         Hex8 elements are too stiff in bending when a member is only a few elements thick, so the factor is an upper
         bound: see the Euler column check in tests and validation/."""
+        exe = core_path()
+        if exe and u is None and os.environ.get("LAYERWISE_BUCKLING", "core") == "core":       # LOBPCG in the Rust core: no factorisation, so no memory wall
+            if getattr(self, "_bk", None) is not self.u: self._solve_core(exe, *self._last, buckle=max(k, 1)); self._bk = self.u
+            f = self.buckling_factors[0]; return (float("inf") if f is None else f), self.mode
         u = self.u if u is None else u; h = self.h; ne = len(self.en); g = 1 / math.sqrt(3); ue = u[self.dofs]; kg = np.zeros((ne, 8, 8))
         for a in (-g, g):
             for b in (-g, g):

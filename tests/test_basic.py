@@ -69,3 +69,41 @@ def test_buckling_needs_no_guess():
     z = M.X[:, 2]; base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]
     F = np.zeros(3 * M.nn); F[3 * top + 2] = -1.0 / len(top); M.solve(np.concatenate([3 * base + d for d in range(3)]), F)
     assert M.buckling()[0] == pytest.approx(M.buckling(sigma=500.0)[0], rel=1e-9)
+
+needs_core = pytest.mark.skipif(fea.core_path() is None, reason="Rust core not built (cd core && cargo build --release)")
+
+@needs_core
+def test_two_parts_bear_on_each_other():
+    lab = np.zeros((20, 6, 8), np.int32); lab[:, :, :2] = 1; lab[:4, :, 2:5] = 1; lab[16:, :, 2:5] = 1; lab[:, :, 5:] = 2      # beam loose across two pillars
+    M = fea.Model(lab, (0, 0, 0), 2.0, 2, sym_y=False, solid_print=True, log=lambda *a: None); X = M.X; top = M.node_body == 1
+    base = np.nonzero((X[:, 2] < 1e-9) & ~top)[0]; mid = np.nonzero(top & (np.abs(X[:, 0] - 20) < 1e-9) & (X[:, 2] > 15.9))[0]
+    F = np.zeros(3 * M.nn); F[3 * mid + 2] = -200.0 / len(mid); M.find_pairs(); M.tangent = 0.0
+    u = M.solve(np.concatenate([3 * base + d for d in range(3)] + [3 * mid, 3 * mid + 1]), F, tol=1e-9)
+    joint = abs(M.R[[b for a, b, _ in M.pairs]].sum()); ends = top & (X[:, 0] < 1e-9) & (X[:, 2] < 10.1)
+    assert 0 < M.closed.sum() < len(M.pairs) and joint == pytest.approx(200, rel=1e-3) and u[3 * np.nonzero(ends)[0] + 2].mean() > 0    # bears on the inner edges, lifts at the ends
+
+@needs_core
+def test_a_gap_in_one_part_closes_and_carries():
+    s = np.zeros((20, 4, 9), bool); s[:, :, :3] = True; s[:, :, 6:] = True; s[:3] = True                                         # a U on its side: two arms, 3 cells apart
+    M = fea.Model(s, (0, 0, 0), 1.0, 1, sym_y=False, solid_print=True, log=lambda *a: None); X = M.X
+    root = np.nonzero(X[:, 0] < 1e-9)[0]; tip = np.nonzero((X[:, 0] > 19.9) & (X[:, 2] > 8.9))[0]; low = np.nonzero((X[:, 0] > 19.9) & (X[:, 2] < 1e-9))[0]
+    F = np.zeros(3 * M.nn); F[3 * tip + 2] = -60.0 / len(tip); fixed = np.concatenate([3 * root + d for d in range(3)] + [3 * low + 2])
+    free = M.solve(fixed, F).copy(); assert -free[3 * tip + 2].mean() > 3.5                                                         # without contact the arm passes through the other
+    M.find_pairs(reach=3.0); u = M.solve(fixed, F); assert M.closed.sum() > 0 and 2.9 < -u[3 * tip + 2].mean() < 3.3              # with it, it stops at the gap
+
+@needs_core
+def test_buckling_core_matches_python(monkeypatch):
+    s = np.ones((3, 5, 40), bool); M = fea.Model(s, (0, 0, 0), 1.0, 2, solid_print=True, sym_y=False, log=lambda *a: None)
+    z = M.X[:, 2]; base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]
+    F = np.zeros(3 * M.nn); F[3 * top + 2] = -1.0 / len(top); M.solve(np.concatenate([3 * base + d for d in range(3)]), F, tol=1e-10)
+    f = M.buckling()[0]; monkeypatch.setenv("LAYERWISE_BUCKLING", "python"); assert f == pytest.approx(M.buckling()[0], rel=2e-4)
+
+@needs_core
+def test_gcode_volume_lands_on_the_grid(tmp_path):
+    from layerwise import gcode
+    lines = ["M83", "; filament_diameter = 1.75"]
+    for k in range(5):
+        lines += [f"; Z_HEIGHT: {0.2 * (k + 1):.1f}", "; LAYER_HEIGHT: 0.2", "; FEATURE: Outer wall", "G1 X10 Y10", "G1 X30 Y10 E1", "G1 X30 Y30 E1", "G1 X10 Y30 E1", "G1 X10 Y10 E1",
+                  "; FEATURE: Sparse infill", "G1 X12 Y12", "G1 X28 Y28 E0.5", "; FEATURE: Support", "G1 X50 Y50", "G1 X60 Y50 E1"]
+    p = tmp_path / "t.gcode"; p.write_text("\n".join(lines)); g = gcode.read(str(p), 1.0); a = math.pi * 1.75 ** 2 / 4
+    assert g["wall"].sum() == pytest.approx(20 * a, rel=1e-5) and g["infill"].sum() == pytest.approx(2.5 * a, rel=1e-5) and g["info"]["left_out_mm3"] == pytest.approx(5 * a, abs=0.06) and g["n"][0] <= 22
