@@ -25,7 +25,7 @@ its source. Each result carries `material_source`. There are three levels, best 
    this table existed, and the run log says so. `materials show` prints each figure with its unit.
 2. **Measured layer adhesion.** PETG ships: its layer figures are family medians from MyTechFun's tests
    (mytechfun.com), used with his credit. His full results table covers the other families and is for his Patreon
-   supporters: the user gets the workbook from https://www.patreon.com/mytechfun and runs
+   supporters. Install the dependencies with `python -m pip install -e ".[unlock]"`. The user gets the workbook from https://www.patreon.com/mytechfun and runs
    `layerwise materials import <workbook.xlsx>`. It stays on their machine. Never commit it or anything built from it.
 3. **Datasheet figures**, for a family with no measured figures here (PLA, PLA-CF, PETG-CF, ABS, ASA, PC and PAHT-CF
    on Bambu Lab's sheets, PCTG on Essentium's, NYLON on Polymaker's PolyMide CoPA; the nylon figures are for dry

@@ -49,13 +49,13 @@ load case.
 
 - **Hinges and print-in-place joints.** The top results are fidget toys, and a real hinge fails at a pin clearance
   thinner than a sensible grid. `lug` covers one leaf.
-- **Phone and tablet stands.** Popular, but the load is a few newtons. Nobody needs a strength number.
+- **Phone and tablet stands.** Strength is rarely the main constraint for these stands.
 - **Threads, knobs turned by hand, gears.** Torque through a thread or tooth is local contact the grid cannot resolve.
 - **Anything flexible** (TPU straps, living hinges): large deflections, outside a linear model.
 
 ## Known weak points
 
-- A screw is found only if its hole is round, opens on a bounding face and is under 16 mm across. If none is found
+- A screw is found only if its hole is round, opens on a bounding face and is roughly 1.6 to 16 mm across. If none is found
   the error lists the faces that do have holes. `"fixing": "face"` bonds the whole face.
 - Loads go on a slice of the part's surface, not on the exact contact patch. Plastic within `exclude_radius` of a
   loaded surface is not checked, so keep `cantilever_arm`'s `from` beyond the root of the arm.

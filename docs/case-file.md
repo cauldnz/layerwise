@@ -27,8 +27,8 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
 - `print`: the slicer settings, or `"from_3mf"` to read them from the file (it logs what it read; profiles on a
   listing can differ, so check). Infill is modelled by density only, not pattern.
 - `h`: grid size in mm. Use at least 6 across the thinnest loaded member. The numbers move a few percent either way
-  with grid size, and not always downwards as the grid gets finer, so only compare runs made at the same `h` and
-  trust rankings over values. `--grid-spread` measures the noise. One solve takes about a second per 13,000
+  with grid size, and not always downwards as the grid gets finer, so compare designs at the same `h`.
+  Use `--grid-shift` to check grid placement and `--grid-spread` to check grid size. One solve takes about a second per 13,000
   elements with the core on two threads, and per 850 without it.
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
@@ -42,12 +42,12 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   as a wall behind a bracket: at `max` it pushes toward minus, at `min` toward plus; `"pushes": "+x"` overrides. A case
   may have several, each on its own plane and pushing its own way (a slot bearing on three sides).
 - `force` is the total force on the part over the selected region, in newtons, shared equally between its nodes.
-  Results scale with load, so 100 N is a fine test load.
+  Use the working load. A 100 N reference works for proportional loading with small deflections and no initial gap.
 - **A set displacement in place of a force** (press fit, snap fit, crush rib): `{"displacement": [0, 0.3, null],
   "where": ...}` in `loads` moves that region 0.3 mm along y, holds it in x and leaves z free. The result's
   `displacement` gives `force_N`, the force it takes, and `first_failure_mm`, how far it can be moved before the
   plastic first fails. With no force in the case, `applied_load_N` and `first_failure_N` are the force of the largest
-  displacement load. Works with every support type and with contact; all loads scale together.
+  displacement load. The extrapolation scales all loads together. It is unreliable across a closing gap.
 - **Spring support** (rubber feet): `{"type": "spring", "k": [145, 145, 2000], "where": ...}` is the total stiffness
   in N/mm along x, y and z, shared equally between the selected nodes; 0 leaves an axis free.
 - **Natural frequency** (wobble): `"modal": {"masses": [{"kg": 7, "where": ...}], "modes": 3}` adds
@@ -65,7 +65,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   skipped plastic is working (1 = the reported limit), where, and beside which support or load. Much of the time
   that peak is the unreal stress at a rigid support. But when it is beside a support that really bears over an
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
-  warns when the peak is above 1.2 and beside a push-only support, and modelling the other body as a fixture part with contact settles it.
+  warns when the peak is above 1.2 and beside a push-only support, and modelling the other body as a fixture part with contact gives a second estimate.
 - `"buckling": true` adds the load at which a thin member bows out.
 - **Several load cases on one part**: `"load_cases": [{"name": "down", "loads": [...]}, {"name": "tug", "loads": [...]}]`.
   Each entry may set `supports`, `loads` or a `load_case`, and anything it leaves out comes from the case. Each is
@@ -96,8 +96,8 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   between parts. Gaps thinner than one grid cell are not seen inside one part: the grid fuses them. Between two parts
   placed with their real clearance (a hook on a panel with 0.3 mm a side), give a `reach` of at least one grid cell:
   the run warns when it is smaller, because then only faces already touching are paired.
-- **Slicing (the default)**: when a slicer is found, every run slices the part for each build axis with the `print`
-  settings and uses its G-code in place of the wall and infill estimate, so the test is of the real print.
+- **Slicing (the default)**: with the Rust core and a slicer, a normal run slices the part for each build axis with the `print`
+  settings and uses its G-code in place of the wall and infill estimate, to estimate the shell distribution and infill density.
   `"slice": false` in the case, or `layerwise run --no-slice`, uses the estimate instead: quicker, and the same on any
   machine. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill, so walls thinner than a
   cell still count; at the same `h` a sliced run still moves more with the grid than an unsliced one on some parts
@@ -114,8 +114,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and
   parts that are not printed are left alone.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
-  plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. Stiffness
-  then moves about a third as much with grid size. Needs the Rust core.
+  plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. This fixes the orientation to z up. Needs the Rust core.
 - **Bead direction** (with `slice` or `gcode` only): `"bead": true` makes each shell cell whose plastic runs one way
   (walls, mostly) stiff and strong along the bead and weaker across it; crossed skins stay as they were. The
   across-bead figures are assumptions (equal to the across-layer ones), so it is off by default: use it to see whether
@@ -152,4 +151,4 @@ are kept and added.
 | `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: put both in `load_cases` and the lower governs. |
 
 `"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,
-write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) has the reasoning and the weak points.
+write the selectors by hand as above. [load-cases.md](load-cases.md) has the reasoning and the weak points.

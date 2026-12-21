@@ -4,13 +4,23 @@
 CalculiX input, runs it and reads the answers back. `l_bracket_check.py` runs the example L-bracket (printed on its
 side, 100 N on the shelf hole, one wall screw, push-only wall) three ways.
 
-The sections below are dated. Each records the tool as it stood that day, on the wall and infill estimate, so later
-changes (the skip rule beside walls, slicing by default) move some figures; the README and examples give current ones.
+These tables record past runs. The first table used the old 2.5 mm exclusion around the whole wall
+and included zero indices in its percentiles. The current script excludes cells touching bearing nodes
+at the wall and uses positive indices per mode. It shares the voxel mask between solvers and weights
+tetrahedra by volume. Expect different failure loads when rerunning it. See the 21 December entry for
+the effect of changing the wall rule. The [README](../README.md) and [examples](../examples/) give current results.
 
 ```
 apt install calculix-ccx && pip install gmsh
+python examples/l_bracket/make_stl.py
 python validation/l_bracket_check.py y
 ```
+
+With the current exclusion and percentile rules, the voxel calculation alone gives **232.8, 224.6
+and 194.7 N** at 1.5, 1.0 and 0.75 mm respectively (y up, 100 N, estimated walls and infill).
+Sag is unchanged. The CalculiX results below belong to the earlier check.
+
+### Original comparison
 
 | Solver and mesh | Elements | Sag at the load, mm | First failure, N |
 |---|---|---|---|
@@ -124,7 +134,7 @@ infill, the slicer's defaults otherwise), against the estimate:
 The sliced mass is the 17.18 g in the G-code's own header at every grid size. Sag moves 7% across the three grids
 against 13% for the estimate. The failure load still moves with grid size either way, so the rule stands: compare at
 one `h`. On all three build axes the grid turned back from the slicer matches the mesh cell for cell (20,136 of
-20,136 at 1 mm). The Orca and PrusaSlicer routes have not been run.
+20,136 at 1 mm). These figures are for Bambu Studio. PrusaSlicer 2.7.2 was tested separately (#33). Orca remains unverified.
 
 **The add/remove map** (`sensitivity_check.py`). Is its advice right? For each example bracket, printed on its side
 at 1 mm: one change the map recommends and the same change where it advises against, made as new STLs and rerun.
@@ -164,9 +174,8 @@ tool does not yet make the change itself. Two parts, one load each, one orientat
 | L-bracket, build z | 13% | 8% | 1% | 3% | 4% |
 | Strut bracket, build y | 23% | 28% | 25% | 23% | 5% |
 
-`layerwise compare` uses a case's own figures when its results have them, else the L-bracket's largest, rounded up
-(25, 10, 5, 10, 20%; buckling assumed 10%, not measured). This is far above the under-1% seen between designs on one
-grid, so "within grid noise" is a cautious verdict. The mass estimate jumps most because 1.8 mm of wall is one or two
+Earlier versions used fixed noise thresholds when measurements were missing. Current versions
+leave grid-dependent metrics unjudged in that case. The mass estimate jumps most because 1.8 mm of wall is one or two
 cells; with G-code the mass is the slicer's and does not move. The strut bracket's 6 mm stop blocks do not fit a
 1.25 mm grid, which is why it moves so much.
 
@@ -211,7 +220,7 @@ Not yet checked against CalculiX: a gap closing within one part (tested only aga
 tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
-None of this says the model matches a real print. It says the sums are done correctly. Broken parts come next.
+We haven't checked the failure predictions against physical break tests.
 
 ## Guard rails (20 December 2026)
 
@@ -258,7 +267,7 @@ moved a quarter of a cell. Relative change in each number:
 
 The L-bracket's faces sit on grid lines, so moving the grid a quarter of a cell changes almost nothing: for a part
 like that the figure understates the noise. Three parts are not enough to set a default from, so `compare` uses the
-shift figure only when a results file has it, and otherwise keeps the old cautious defaults.
+shift figure only when a results file has it, and otherwise kept the old defaults at the time. Today it reports unmeasured grid differences as unjudged.
 
 Sensitivity blocks: on a plate with an arm, moving the arm 3 mm so its root straddles a block edge used to change the
 headline region. With whole blocks per axis and a second cut half a block over, the add region stays on the arm root
