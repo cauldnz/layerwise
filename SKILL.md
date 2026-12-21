@@ -184,7 +184,9 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   figures. It is a fixture unless the part says `"fixture": false`. With that and `"strength"` (MPa) in the dict, its
   largest principal tension is checked against that and shows as `in-layer`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
-  between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
+  between parts. Gaps thinner than one grid cell are not seen inside one part: the grid fuses them. Between two parts
+  placed with their real clearance (a hook on a panel with 0.3 mm a side), give a `reach` of at least one grid cell:
+  the run warns when it is smaller, because then only faces already touching are paired.
 - **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
   G-code in place of the wall and infill estimate, so the test is of the real print. Prefer it whenever a slicer is
   there. It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
