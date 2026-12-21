@@ -1,9 +1,8 @@
 """Where to add plastic and where to take it away: the solved load case summed onto a coarse grid of blocks.
 
 Two numbers per block. `energy_per_mass`: the block's share of the strain energy over its share of the mass (1 is the
-part's average). Strain energy per gram is how much stiffness a gram there buys, so high means add here and low means
-that plastic is along for the ride. `peak_utilisation`: stress over strength at the first-failure load (1 = at the
-limit), which is what limits strength. A block's `score` is the larger of the two, each scaled to its largest value on
+part's average). High values suggest where to try adding material for stiffness.
+`peak_utilisation` is the largest failure index in the block at the reported load. A block's `score` is the larger of the two, each scaled to its largest value on
 the part. Blocks scoring at least 0.75 that touch are joined into one "add" region. Blocks with both numbers under
 0.25 that touch, and carry no support or load, are joined into one "remove" region. Plastic within `exclude_radius`
 of a support or load is left out of both numbers, as it is in the strength check.

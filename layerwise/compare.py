@@ -1,13 +1,11 @@
-"""Compare two designs under the same load case, build orientation by build orientation, and say which differences
-are larger than grid noise. Two designs on one grid size share most of their grid error, so the noise used is, in order:
-`grid_shift` from either results file (the same case rerun at the same h with the grid moved a quarter of a cell,
-`layerwise run --grid-shift`) when both runs share h; else `grid_spread` (the case at two grid sizes, `--grid-spread`);
-else DEFAULT. Mass is special. From G-code it is exact. From the grid its size is noisy but the CAD volume is exact,
-so on one grid size a mass change is judged by the sign of the volume change."""
-import json, os, numpy as np
+"""Compare matching orientations. Prefer a measured shift at the same grid size,
+then a measured spread. Without either, leave grid-dependent metrics unjudged."""
+import hashlib
+from pathlib import Path
+import json
+import numpy as np
 
-# metric, label, +1 if higher is better, default noise. The defaults are the example L-bracket's largest spread over its three build orientations
-# between 1.0 and 1.25 mm grids, rounded up (validation/README.md); buckling was not measured and is assumed.
+# Metric, label, preferred direction and fallback tolerance. Grid metrics require measured noise.
 METRICS = [("mass_g", "mass, g", -1, 0.25), ("first_failure_N", "first failure, N", 1, 0.10), ("weakest_spot_N", "weakest spot, N", 1, 0.10), ("smooth_score_N", "smooth score, N", 1, 0.10),
            ("sag_mm", "sag, mm", -1, 0.10), ("strength_to_weight_N_per_g", "strength/weight, N/g", 1, 0.20), ("buckling_N", "buckling, N", 1, 0.10),
            ("print_time_min", "print time, min", -1, 0.01), ("support_mass_g", "supports, g", -1, 0.01)]             # the last two come from the slicer, not the grid
@@ -24,16 +22,61 @@ def spread(fine, coarse):
     a, b = metrics(fine), metrics(coarse)
     return dict(h_mm=[fine["grid_mm"], coarse["grid_mm"]], **{k: round(abs(a[k] - b[k]) / max((abs(a[k]) + abs(b[k])) / 2, 1e-12), 3) for k in a if k in b})
 
+def _inputs(path, case):
+    """Fingerprint the case and source files, including parts and load-case overrides."""
+    files = {Path(path): "case"}
+    def collect(item):
+        for key in ("mesh", "gcode"):
+            if item.get(key):
+                files[Path(path).parent / item[key]] = key
+        for key in ("parts", "load_cases"):
+            for child in item.get(key, []):
+                collect(child)
+    collect(case)
+    digest = hashlib.sha256()
+    for source in sorted(files):
+        try:
+            with source.open("rb") as stream:
+                content = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    content.update(chunk)
+                digest.update(content.digest())
+        except FileNotFoundError as exc:
+            raise ValueError(f"{files[source]} not found: {source} (paths are relative to the case file)") from exc
+        except OSError as exc:
+            raise ValueError(f"Cannot read comparison input {source}: {exc.strerror}") from exc
+    return digest.hexdigest()
+
+
 def results(path, log=print, shift=False):
-    """A results.json, or a case file: that is run (into results/<case name>/) unless its results are newer than it.
-    shift: run it with --grid-shift, so the comparison has measured noise to judge by (compare asks this of A)."""
-    d = json.load(open(path))
-    if isinstance(d, list): return d
+    """Read saved results directly, or run a case when its inputs have changed."""
+    path = Path(path).absolute()
+    try:
+        case = json.loads(path.read_text())
+    except OSError as exc:
+        raise ValueError(f"Cannot read {path}: {exc.strerror}") from exc
+    if isinstance(case, list):
+        return case
     from . import cli
-    out = os.path.join(os.path.dirname(os.path.abspath(path)), "results", os.path.splitext(os.path.basename(path))[0]); rj = os.path.join(out, "results.json")
-    stale = not os.path.exists(rj) or os.path.getmtime(rj) < os.path.getmtime(path)
-    if stale or (shift and not any("grid_shift" in r or "grid_spread" in r for r in json.load(open(rj)))): log(f"running {path}" + (" (twice: the second run measures grid noise)" if shift else "")); cli.call(["run", path, "--out", out, "--quiet", "--no-summary"] + (["--grid-shift"] if shift else []))   # call, not main: an error in the case must stop the comparison
-    return json.load(open(rj))
+    out = path.parent / "results" / path.stem
+    result = out / "results.json"
+    stamp = out / "inputs.sha256"
+    digest = _inputs(path, case)
+    def signature():
+        # An explicit run into this directory can replace results without updating the stamp.
+        return digest + ":" + hashlib.sha256(result.read_bytes()).hexdigest()
+
+    if result.exists() and stamp.exists() and stamp.read_text() == signature():
+        rows = json.loads(result.read_text())
+        if not shift or all("grid_shift" in r or "grid_spread" in r for r in rows):
+            return rows
+    if log:
+        log(f"running {path}" + (" with --grid-shift" if shift else ""))
+    stamp.unlink(missing_ok=True)
+    cli.call(["run", str(path), "--out", str(out), "--quiet", "--no-summary"]
+             + (["--grid-shift"] if shift else []))
+    stamp.write_text(signature())
+    return json.loads(result.read_text())
 
 SLICED_MASS = 0.005                                                           # a slicer's own rounding of filament used
 
@@ -50,7 +93,11 @@ def compare(A, B):
     for a in A:
         b = B.get(a["build_axis"])
         if b is None: continue
-        ma, mb = metrics(a), metrics(b); mb["sag_mm"] *= a["applied_load_N"] / max(b["applied_load_N"], 1e-12); same_h = a["grid_mm"] == b["grid_mm"]
+        ma, mb = metrics(a), metrics(b)
+        same_h = a["grid_mm"] == b["grid_mm"]
+        gap = a.get("scaling_warning") or b.get("scaling_warning")
+        if not gap:
+            mb["sag_mm"] *= a["applied_load_N"] / max(b["applied_load_N"], 1e-12)
         shift = {k: max(a.get("grid_shift", {}).get(k, 0), b.get("grid_shift", {}).get(k, 0)) for k in {**a.get("grid_shift", {}), **b.get("grid_shift", {})} if k != "h_mm"} if same_h else {}
         ga, gb = a.get("grid_spread", {}), b.get("grid_spread", {}); sliced = [r.get("mass_source", "gcode" if "gcode" in r else "grid") == "gcode" for r in (a, b)]
         va, vb = a.get("mesh", {}).get("volume_cm3"), b.get("mesh", {}).get("volume_cm3"); notes = []
@@ -58,6 +105,10 @@ def compare(A, B):
         for k, label, sign, dflt in METRICS:
             if k not in ma or k not in mb: continue
             noise = shift[k] if k in shift else max(ga.get(k, 0), gb.get(k, 0)) if k in ga or k in gb else dflt; ch = (mb[k] - ma[k]) / max(abs(ma[k]), 1e-12); verdict = None
+            if gap and k in ("first_failure_N", "weakest_spot_N", "smooth_score_N", "strength_to_weight_N_per_g", "buckling_N"):
+                verdict, who = "not judged: extrapolation across a gap", "same"
+            if gap and k == "sag_mm" and a["applied_load_N"] != b["applied_load_N"]:
+                verdict, who = "not judged: use the same load for gap contact", "same"
             if k == "mass_g":
                 if all(sliced): noise = SLICED_MASS
                 elif any(sliced): verdict = "not judged: one mass is from G-code, the other from the grid"; who = "same"
@@ -68,7 +119,9 @@ def compare(A, B):
             if verdict is None and not measured: who = "same"; verdict = "not judged: noise not measured"; unjudged.append(label.split(",")[0])   # a default floor has said "better" on a change inside this part's real noise (issue 73)
             if verdict is None: who = "same" if abs(ch) <= noise else "B" if ch * sign > 0 else "A"; verdict = "within grid noise" if who == "same" else who + " better"
             if k == "mass_g" and who != "same": lighter = who
-            better[who].append(label.split(",")[0]); rows.append((label, f"{ma[k]:g}", f"{mb[k]:g}", f"{ch:+.1%}", f"{noise:.1%}" if noise < 0.01 else f"{noise:.0%}", verdict))
+            if not verdict.startswith("not judged"):
+                better[who].append(label.split(",")[0])
+            rows.append((label, f"{ma[k]:g}", f"{mb[k]:g}", f"{ch:+.1%}", "—" if verdict.startswith("not judged") else f"{noise:.1%}" if noise < 0.01 else f"{noise:.0%}", verdict))
         w = [max(len(r[i]) for r in rows) for i in range(6)]; out += ["  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip() for r in rows]
         ha, hb = a.get("hot_spots"), b.get("hot_spots")
         if ha and hb:
@@ -81,8 +134,14 @@ def compare(A, B):
         if sa != sb: out.append(f"WARNING: the two runs used different material figures ({sa} and {sb}).")
         src = "noise: measured grid_shift (same grid size, grid moved a quarter cell)" if shift else "noise: measured grid_spread" if ga or gb else "noise: not measured"
         if unjudged: out.append(f"Not judged ({', '.join(unjudged)}): neither run measured its grid noise, so a difference cannot be told from where the grid happened to fall. Run A again with --grid-shift, or give compare the two case files.")
-        better["same"] = [k for k in better["same"] if k not in unjudged]
-        say = "; ".join(f"{w_} is better on {', '.join(v)}" for w_, v in (("A", better["A"]), ("B", better["B"])) if v) or "Neither design is better on anything"
+        if gap:
+            out.append("WARNING: " + gap)
+        incomplete = any("not judged" in row[-1] for row in rows)
+        say = "; ".join(f"{who} is better on {', '.join(better[who])}" for who in ("A", "B") if better[who])
+        if not say:
+            say = "Inconclusive: some metrics could not be judged" if incomplete else "No clear improvement"
+        elif incomplete:
+            say += ". Other metrics are inconclusive"
         strong = [k for k in ("first failure", "smooth score") if k in better["A" if lighter == "B" else "B"]] if lighter else []
         if lighter and not strong and "first failure" in better["same"]: say += f". {lighter} is lighter with strength within noise: {lighter} is better per gram"
         out.append(f"{say}{'; ' + ', '.join(better['same']) + ' within grid noise' if better['same'] else ''} ({src}).\n")

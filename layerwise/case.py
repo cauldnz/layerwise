@@ -40,8 +40,7 @@ def check_keys(case):
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
 
 def tidy(case, base="."):
-    """The case as the run reads it, checked: known keys, then values. Axes and directions are taken in any letter case, one
-    `keep` selector without its list is wrapped, and a value the run could not use stops it here, named, not deep in the solve."""
+    """Normalise axes and selectors and check case fields before solving."""
     case = copy.deepcopy(case); W = library.word; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case.get("parts", []))] or ["part"]
     if isinstance(case.get("keep"), dict): case["keep"] = [case["keep"]]
     check_keys(case)
@@ -140,8 +139,8 @@ def spots(M, r, ok, P, h, pct=99.8):
     """Two things first_failure cannot say (issue 74). Where the headline comes from: the clusters of elements at or above
     its percentile level. And how strong the weakest small place is: the failure index averaged over a ball two cells in
     radius (1.5 mm at most), which a notch only a few cells across can move though the percentile cannot see it. That
-    local figure is steadier than the single worst element, and it is for comparing versions at one grid size: it rises
-    as the grid is refined, as any peak does. Returns (index of the weakest spot's element, its load, the local field, clusters)."""
+    local figure is steadier than the single worst element, and it is for comparing versions at one grid size: refining
+    the grid changes the physical averaging radius. Returns (index of the weakest spot's element, its load, the local field, clusters)."""
     ei, ej, ek = M.eijk; n = M.solid.shape; R = min(2 * h, 1.5); k = int(np.ceil(R / h)); g = np.mgrid[-k:k + 1, -k:k + 1, -k:k + 1]; K = ((g ** 2).sum(0) * h * h <= R * R + 1e-9).astype(float)
     W = np.zeros(n); W[ei, ej, ek] = ok; den = np.maximum(ndi.convolve(W, K, mode="constant"), 1.0); loc = np.zeros(len(ei)); raw = np.maximum(r["fi_in"], r["fi_il"])
     for key in ("fi_in", "fi_il"):
@@ -378,7 +377,10 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
         if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")
-        res["sustained_load_N"] = round(med["first_failure_N"] * mat.get("sustained_factor", 1 / 3), 1)
+        if any(gap > 0 for _, _, gap in (M.pairs or [])):
+            res["scaling_warning"] = (
+                "Contact includes a gap. Solve at the intended load. Closing a gap changes stiffness, "
+                "so extrapolated failure loads and scaled reactions may be unreliable.")
         skipped = M.isshell & near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt)   # plastic left out of the check for being beside a support or load
         if skipped.any():
             wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] != "keep"), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))

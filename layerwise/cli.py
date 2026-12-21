@@ -27,10 +27,11 @@ def headline(r):
     return f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{f' (NEEDS SUPPORTS: {sup})' if sup else ''}: {r['mass_g']} g"
 
 def tail(r):
-    """And ends with, then the lines under it: the warning, and how far the numbers moved when the grid did."""
+    """Append optional results, warnings and grid sensitivity to the summary."""
     from . import compare as X
     pc = lambda v: f"{v:.1%}" if v < 0.01 else f"{v:.0%}"; moved = lambda g: ", ".join(f"{label.split(',')[0]} {pc(g[k])}" for k, label, _, _ in X.METRICS if k in g)
     out = [(f", prints in {r['print_time_min']:.0f} min" if r.get("print_time_min") else "") + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else "")]
+    if "scaling_warning" in r: out.append("  WARNING: " + r["scaling_warning"])
     if "warning" in r.get("excluded_peak", {}): out.append("  WARNING: " + r["excluded_peak"]["warning"])
     if "grid_shift" in r: out.append(f"  grid shift, build {r['build_axis']}: " + moved(r["grid_shift"]))
     if "grid_spread" in r: out.append(f"  grid spread (h {r['grid_spread']['h_mm'][0]:g} and {r['grid_spread']['h_mm'][1]:g} mm), build {r['build_axis']}: " + moved(r["grid_spread"]))
@@ -52,6 +53,8 @@ def run_cases(a, case, base, out):
     for b in next(iter(res.values())):
         rows = {nm: res[nm][b] for nm in res if b in res[nm]}; fac = {nm: r["first_failure_N"] / max(r["applied_load_N"], 1e-12) for nm, r in rows.items()}; gov = min(fac, key=fac.get)
         top = dict(rows[gov]); top["governing_load_case"] = gov
+        warnings = [f"{nm}: {r['scaling_warning']}" for nm, r in rows.items() if "scaling_warning" in r]
+        if warnings: top["scaling_warning"] = " ".join(warnings)
         for k in ("slice_s", "solve_s", "total_s"): top[k] = round(sum(r[k] for r in rows.values()), 1)                      # the time is every case's, not the governing one's
         top["load_cases"] = {nm: dict(applied_load_N=r["applied_load_N"], first_failure_N=r["first_failure_N"], load_factor=round(fac[nm], 3), governs=r["governs"], sag_mm=r["sag_mm"], hot_spot=(r["hot_spots"] or [{}])[0].get("at_mm"),
                                       folder=os.path.relpath(d, out)) for (nm, r), (_, d, _) in zip(rows.items(), subs)}
@@ -83,12 +86,12 @@ def call(argv=None):
     """main without the catch, for callers that deal with the error themselves."""
     dbg = argparse.ArgumentParser(add_help=False); dbg.add_argument("--debug", action="store_true", help="show the Python traceback when a run stops on an error")
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true"); r.add_argument("--heading", default=None, help=argparse.SUPPRESS)   # set by run_cases: the case file that was run and the load case, not the copy in the load case's folder
+    r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true", help="suppress progress and setup messages"); r.add_argument("--no-summary", action="store_true"); r.add_argument("--heading", default=None, help=argparse.SUPPRESS)   # set by run_cases: the case file that was run and the load case, not the copy in the load case's folder
     r.add_argument("--no-slice", action="store_true", help="use the wall and infill estimate instead of slicing (sliced is the default when a slicer is found)")
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
-    r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: the noise floor for comparing two designs on one grid size")
-    c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a"); c.add_argument("b")
+    r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: an estimate of sensitivity to grid placement")
+    c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a", help="baseline case or results.json (run the baseline with --grid-shift to judge strength)"); c.add_argument("b", help="revised case or results.json")
     e = sub.add_parser("expand", parents=[dbg]); e.add_argument("case")
     i = sub.add_parser("inspect", parents=[dbg]); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
     m = sub.add_parser("materials", parents=[dbg]); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
@@ -131,7 +134,10 @@ def call(argv=None):
     res = C.run(case, base, log=log, on_setup=on_setup)
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
-        head = f"{name}, {r['applied_load_N']:g} N applied"; view = case.get("view")
+        head = f"{name}, {r['applied_load_N']:g} N applied"
+        if "scaling_warning" in r:
+            head += " (gap contact: extrapolation uncertain)"
+        view = case.get("view")
         if view == "all": [plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}_along_{v}.png"), view=v, scale=scale, title=head) for v in "xyz"]
         plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=None if view == "all" else view, scale=scale, title=head)
         view3d.write(r, os.path.join(out, f"view_build_{r['build_axis']}.html"), scale=scale, title=head)                      # the same result in 3D: turn it, zoom, cut it open
