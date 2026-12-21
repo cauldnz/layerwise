@@ -143,11 +143,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   The part's own mass counts; each added mass is shared between its nodes as point masses. Supports, springs and
   contact are as the static solve left them, so the case still needs its loads. Shapes go to
   `results/modes_build_<axis>.npz`. Without the Rust core this factorises the matrix: small models only.
-- `exclude_radius` (default 2.5 mm): plastic this close to a support or load is left out of the strength check,
-  because a rigid support makes the stress there unreal. `"exclude_bearing_only": true` skips, for push-only
-  supports, only the plastic beside nodes that end up bearing, so plastic beside the part that lifted off is checked.
-  `over_edge_hook` turns it on. It is off elsewhere because on a screwed bracket it lowers the answer a lot (see
-  validation/README.md) and which is nearer the truth has not been measured. The result's `excluded_peak` says how hard the worst
+- `exclude_radius` (default 2.5 mm): plastic this close to a fixed support or a load is left out of the strength
+  check, because a rigid patch makes the stress there unreal. A push-only support (a wall, a panel) is treated
+  differently: only the one layer of cells touching the nodes that end up bearing is left out. Where the part has
+  lifted off the wall, its plastic is checked, because on a screwed bracket that is where it first fails.
+  `"exclude_bearing_only": false` brings back the rule used before 2026-12-21 (2.5 mm beside the whole push-only
+  face), which read about twice too high on screwed brackets (validation/README.md). A support that only stops a
+  part sliding can carry `"exclude": false` to leave nothing out beside it. The result's `excluded_peak` says how hard the worst
   skipped plastic is working (1 = the reported limit), where, and beside which support or load. Much of the time
   that peak is the unreal stress at a rigid support. But when it is beside a support that really bears over an
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run

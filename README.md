@@ -16,9 +16,9 @@ layerwise run examples/l_bracket/case.json
 ```
 
 ```
-build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 110.3 N (88.8-125.1), between layers, 6.7 N/g, sag 10.2209 mm at 100.0 N
-build y: 18.87 g, first failure 254.9 N (254.9-254.9), in-layer, 13.5 N/g, sag 8.0491 mm at 100.0 N
-build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 180.2 N (132.5-198.9), between layers, 11.0 N/g, sag 9.8792 mm at 100.0 N
+build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 111.5 N (89.7-126.5), between layers, 6.8 N/g, sag 10.2209 mm at 100.0 N
+build y: 18.87 g, first failure 224.6 N (224.6-224.6), in-layer, 11.9 N/g, sag 8.0491 mm at 100.0 N
+build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 100.6 N (81.0-114.1), between layers, 6.1 N/g, sag 9.8792 mm at 100.0 N
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
@@ -70,7 +70,7 @@ real CC BY models to try it on.
 
 Linear, static, small deflections. No fatigue, impact or heat. The plastic right around each screw is left out, so
 screw pull-through is not checked; the tool reports the force on each fixing so you can check it yourself. The answer
-moves with grid size: the example on its side gives 260 N at 1.5 mm, 255 N at 1 mm and 216 N at 0.75 mm, so compare
+moves with grid size: the example on its side gives 233 N at 1.5 mm, 225 N at 1 mm and 195 N at 0.75 mm, so compare
 designs at one grid size. Treat results as predictions for comparing designs, never as a load rating.
 
 ## Material data

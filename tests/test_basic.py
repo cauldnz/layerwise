@@ -662,3 +662,15 @@ def test_3d_view_page_holds_every_element(tmp_path):
     d = J.loads(re.search(r"const D = (\{.*?\});\n", html, re.S).group(1)); raw = gzip.decompress(base64.b64decode(d["b64"]))
     assert d["n"] == res["elements"] and len(raw) == 9 * d["n"] and d["build"] == res["build_axis"]
     assert [g["kind"] for g in d["groups"]].count("force") == 1 and d["up"] in (-3, -2, -1, 1, 2, 3)
+
+def test_plastic_that_lifted_off_a_wall_is_checked():
+    """Issue 43: beside a push-only wall only the cells touching bearing nodes are skipped. The old rule (2.5 mm beside the
+    whole face) hid the back of a screwed bracket above its screw and read far higher."""
+    import json as J, os
+    from layerwise import case as C
+    base = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket")
+    if not os.path.exists(os.path.join(base, "l_bracket.stl")): pytest.skip("example mesh not generated")
+    c = J.load(open(os.path.join(base, "case.json"))); c.update(h=1.0, build_axis="z")
+    new = C.run(c, base, log=lambda *x: None)[0]; old = C.run(dict(c, exclude_bearing_only=False), base, log=lambda *x: None)[0]
+    assert new["elements_checked"] > old["elements_checked"] and new["first_failure_N"] < 0.8 * old["first_failure_N"]
+    assert C.run(dict(c, exclude_bearing_only=True), base, log=lambda *x: None)[0]["first_failure_N"] == new["first_failure_N"]
