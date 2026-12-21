@@ -271,14 +271,14 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                 shown.append(placement(M, m, dict(name=groups[-1][0], kind="displacement", displacement_mm=L["displacement"]))); continue
             f = np.array(L["force"], float); total += f; shown.append(placement(M, m, dict(name=L.get("name", f"load {sum(q['kind'] == 'force' for q in shown) + 1}"), kind="force", force_N=[float(v) for v in f])))
             for d in range(3): F[3 * np.nonzero(m)[0] + d] += f[d] / m.sum()
-        setup = dict(build_axis=b, grid_mm=h, groups=shown, solid=M.X[M.surf], bounds=[M.X[M.surf].min(0), M.X[M.surf].max(0)], exclude_radius=float(case.get("exclude_radius", 2.5)))
-        if on_setup and b == builds[0]: on_setup(setup)
-        if dry_run: return [dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), groups=[{k: v for k, v in q.items() if k != "_at"} for q in shown], _setup=setup)]
         keep = np.zeros(M.nn, bool)                                           # regions with a job the load case does not show: never offered for removal
         for i, sel in enumerate(case.get("keep", [])):
             m = select(M, sel); keep |= m
             if not m.any(): raise ValueError(f"keep region selects no nodes: {sel}")
             shown.append(placement(M, m, dict(name=f"keep {i + 1}", kind="keep")))
+        setup = dict(build_axis=b, grid_mm=h, groups=shown, solid=M.X[M.surf], bounds=[M.X[M.surf].min(0), M.X[M.surf].max(0)], exclude_radius=float(case.get("exclude_radius", 2.5)))
+        if on_setup and b == builds[0]: on_setup(setup)
+        if dry_run: return [dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), groups=[{k: v for k, v in q.items() if k != "_at"} for q in shown], _setup=setup)]
         md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
         if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
         tsolve = time.time(); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal); tsolve = time.time() - tsolve
