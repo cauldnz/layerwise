@@ -22,7 +22,9 @@ build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 100.6 N (
 ```
 
 Same bracket, same plastic, three ways up. Printed on its side it carries more than twice what it does standing on a
-leg. That takes about a minute, or about 13 seconds with the Rust solver core
+leg. That output is the wall and infill estimate, from a machine with no slicer. With Bambu Studio, Orca or PrusaSlicer
+installed it slices each orientation and reads the G-code (it says `(sliced)` on each line), giving 108, 214 and 97 N:
+the real print is a little weaker here. That takes about a minute, or about 13 seconds with the Rust solver core
 (`cd core && cargo build --release`; same answers, uses every core, and needed for assemblies, G-code and big buckling runs). `layerwise inspect` shows a mesh's bounds and screw holes before you
 write a case, `layerwise run case.json --dry-run` draws where your supports and loads landed before anything is solved, and Bambu/Orca 3MF files load directly with their slicer settings. [examples/](examples/) has four
 real CC BY models to try it on.
@@ -40,9 +42,9 @@ real CC BY models to try it on.
 - **Fits, feet and wobble.** A load can be a set displacement (a 0.3 mm interference fit) and the tool reports the
   force it takes. Supports can be springs (rubber feet). `"modal"` gives the first natural frequencies with masses
   placed on the part.
-- **The slicer's own print.** With `"slice": true` in the case it runs Bambu Studio, Orca or PrusaSlicer itself, once
-  per build orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without
-  a slicer it says so and uses the estimate. `"bead": true` also uses the direction each wall line runs in.
+- **The slicer's own print.** By default it runs Bambu Studio, Orca or PrusaSlicer itself, once per build
+  orientation, and reads the walls, skins and infill from the G-code in place of its own estimate. Without a slicer,
+  or with `"slice": false` or `--no-slice`, it uses the estimate and says so. `"bead": true` also uses the direction each wall line runs in.
 - **Named load cases.** `"load_case": {"type": "wall_hook", ...}` sets up the screws, wall and load for ten common
   kinds of part; `layerwise expand` shows what it wrote. [Why these ten](docs/load-cases.md).
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, a smooth score for telling

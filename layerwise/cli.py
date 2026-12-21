@@ -84,6 +84,7 @@ def call(argv=None):
     dbg = argparse.ArgumentParser(add_help=False); dbg.add_argument("--debug", action="store_true", help="show the Python traceback when a run stops on an error")
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true"); r.add_argument("--heading", default=None, help=argparse.SUPPRESS)   # set by run_cases: the case file that was run and the load case, not the copy in the load case's folder
+    r.add_argument("--no-slice", action="store_true", help="use the wall and infill estimate instead of slicing (sliced is the default when a slicer is found)")
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: the noise floor for comparing two designs on one grid size")
@@ -117,7 +118,9 @@ def call(argv=None):
         from . import compare as X
         print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a, shift=True), X.results(a.b))); return 0
     from . import case as C, plot, view3d, compare as X
-    base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
+    base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case))
+    if a.no_slice: case["slice"] = False                                     # the estimate, as an unsliced case file would ask; load cases inherit it
+    out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     if "load_cases" in case: return run_cases(a, case, base, out)
     log = (lambda *x: None) if a.quiet else print
     name = a.heading or os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")

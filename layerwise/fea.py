@@ -350,7 +350,7 @@ class Model:
         the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2).
         An isotropic part: largest principal tension / its strength, reported as fi_in; 0 if it gave no strength."""
         B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], eps)
-        sw = np.where(self.isshell[:, None], sig / self.scale[:, None], sig)      # a part-wall cell: its wall plastic takes the cell's strain at full stiffness
+        sw = np.divide(sig, self.scale[:, None], out=sig.copy(), where=self.isshell[:, None] & (self.scale[:, None] > 0))      # a part-wall cell: its wall plastic takes the cell's strain at full stiffness
         T = sw[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3); R = np.stack([c["R"] for c in self.classes])[self.ecls]
         L = np.einsum("eji,ejk,ekl->eil", R, T, R); sa, sb, sab, sn = L[:, 0, 0], L[:, 1, 1], L[:, 0, 1], L[:, 2, 2]; tau = np.hypot(L[:, 0, 2], L[:, 1, 2])
         s1 = (sa + sb) / 2 + np.hypot((sa - sb) / 2, sab); s2 = (sa + sb) / 2 - np.hypot((sa - sb) / 2, sab)

@@ -2,8 +2,8 @@
 
 A case names the mesh, how it sits on the printer (build_axis, in mesh coordinates), the slicer settings, the supports
 (fixed regions, springs, push-only planes such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
-coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
-(slicer.py). The result is a prediction, not a rating."""
+coordinates: plane, box, cylinder, or all-of a list. A slicer makes the print for each build axis (slicer.py) unless
+"slice": false or none is found. The result is a prediction, not a rating."""
 import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
@@ -238,11 +238,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
-    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice")
+    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice", True)   # sliced by default when a slicer is there
     if dry_run: want = None; builds = builds[:1]
     if "gcode" in case and not dry_run: builds = ["z"]
     elif want and (not fea.core_path() or not slicer.find()):
-        log("not slicing (" + ("needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
+        log("not slicing (" + ("needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate" + ("" if "slice" in case else '. Slicing is the default; "slice": false turns it off and this line with it')); want = None
     for b in builds:
         solid, lo, pr = est; sliced = None; tb = time.time(); ts = 0.0
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False, shift)   # the mesh must sit as it was sliced (z up)
