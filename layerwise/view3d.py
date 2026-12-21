@@ -1,8 +1,8 @@
 """A 3D view of a result you can turn, zoom and cut through: one HTML file, nothing to install, opens offline.
 
 `write` puts every solved element in the page as a small cube coloured by how hard it is working at the first-failure
-load (1 = first failure), with the supports, loads, the add and remove boxes and the place it first fails marked. The
-page draws the outside of the part, and the cut slider slices it open along x, y or z so the inside shows too.
+load (1 = first failure), with the supports, loads, the add and remove boxes, every hot spot (numbered as on the map)
+and the weakest small place marked. The page draws the outside of the part, and the cut slider slices it open along x, y or z so the inside shows too.
 Drag to turn, pinch or scroll to zoom, two fingers or right-drag to move."""
 import base64, gzip, json, os
 import numpy as np
@@ -27,7 +27,8 @@ def payload(res, scale=1.0, title=""):
     s = res.get("strength", {}).get("median", {}); bounds = S.get("bounds") or [ec.min(0), ec.max(0)]
     head = (f"Predicted first failure {s['first_failure_N']:g} N, {res.get('governs', '')}; " if s else "") + f"{res.get('mass_g', '?')} g; build {res['build_axis']}; {h:g} mm grid. A prediction, not a load rating."
     return dict(title=title or "layerwise", head=head, h=h, lo=lo.round(4).tolist(), dims=dims.tolist(), n=int(len(ec)), b64=base64.b64encode(gzip.compress(raw, 6)).decode(), groups=gs, build=res["build_axis"], up=up,
-                view="xyz".index(plot.thinnest(bounds)), hot=[dict(at=q["at_mm"], kind=q["kind"]) for q in res.get("hot_spots", [])[:1]],
+                view="xyz".index(plot.thinnest(bounds)), hot=[dict(at=q["at_mm"], n=n + 1, text=plot.spot_text(q)) for n, q in enumerate(res.get("hot_spots", []))],
+                weak=dict(at=res["weakest_spot_at_mm"], text=plot.weak_text(res)) if res.get("weakest_spot_at_mm") else None,
                 boxes=[dict(kind=k, box=q["box_mm"]) for k in ("add", "remove") for q in res.get("sensitivity", {}).get(k, [])])
 
 def write(res, path, scale=1.0, title=""):
