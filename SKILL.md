@@ -43,7 +43,9 @@ the run and says so.
    A push-only support or contact repeats the solve, often many times: go by how long the first orientation took. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
-   into the same folder overwrites the first. A key the case schema does not know stops the run.
+   into the same folder overwrites the first. A key the case schema does not know stops the run, and so does a
+   value it cannot use or a mesh that is not there: one line on stderr starting `layerwise:`, saying which field, what
+   it got and what it takes, and exit code 1. `--debug` adds the Python traceback.
 6. **Look at the map** before quoting a number. The run also writes `view_build_<axis>.html` beside each map: the same
    result in 3D, one file that opens in any browser with nothing to install. Drag to turn it, pinch or scroll to zoom,
    and use the cut slider to slice it open along x, y or z and see the stress inside. Give this file to the user when

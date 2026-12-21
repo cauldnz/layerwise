@@ -380,6 +380,34 @@ def test_unknown_case_key_stops_the_run(tmp_path, key, hint):
     c = _box_case(tmp_path); c["supports"][0]["where"]["plane"]["axs"] = "x"
     with pytest.raises(ValueError, match="did you mean 'axis'"): C.run(c, str(tmp_path), log=lambda *a: None)
 
+TWO = dict(mesh=None, parts=[dict(name="hook", mesh="box.stl"), dict(name="glass", mesh="box.stl")])
+HOOK = dict(supports=None, loads=None)
+@pytest.mark.parametrize("over, says", [                                       # issue #69, one per row of its table: a wrong value names the field, what it got and what it takes
+    (dict(build_axis="Z"), None),
+    (dict(HOOK, load_case=dict(type="j_hook", bar=dict(axis="z", center=[10, 5], radius=3), pull="y-")), 'load_case j_hook, pull: got "y-", takes one of \\+x, -x'),
+    (dict(HOOK, load_case=dict(type="j_hook", bar=dict(axis="z", centre=[10, 5], radius=3), pull="-y")), "unknown key 'centre' in load_case j_hook, bar: did you mean 'center'"),
+    (dict(loads=[dict(force=[0, -150], where=dict(plane=dict(axis="x", at="max")))]), "load 1, force: got \\[0, -150\\], takes three numbers"),
+    (dict(h=0), "h: got 0, takes a grid size in mm above zero"),
+    (dict(keep=dict(box=dict(min=[8, -1, -1], max=[12, 11, 11]))), None),
+    (dict(TWO, keep=[dict(part="hok")]), "keep 1: no part called 'hok'. The parts are: 'hook', 'glass'")])
+def test_a_wrong_value_in_a_case_is_named(tmp_path, over, says):
+    from layerwise import case as C
+    c = {k: v for k, v in _box_case(tmp_path, **over).items() if v is not None}
+    if says:
+        with pytest.raises(ValueError, match=says): C.run(c, str(tmp_path), log=lambda *a: None)
+    else: r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; assert r["build_axis"] == "z" and ("keep" not in c or r["groups"][-1]["kind"] == "keep")
+
+def test_a_mistake_is_one_plain_line_and_exit_code_1(tmp_path, capsys):
+    """Issue #70: the message used to arrive under 10 to 20 lines of traceback."""
+    from layerwise import cli
+    f = tmp_path / "case.json"; f.write_text(json.dumps(_box_case(tmp_path, bucking=True))); assert cli.main(["run", str(f), "--quiet"]) == 1
+    err = capsys.readouterr().err; assert err.startswith("layerwise: unknown key 'bucking'") and "Traceback" not in err and len(err.splitlines()) == 1
+    with pytest.raises(ValueError, match="bucking"): cli.main(["run", str(f), "--quiet", "--debug"])
+    f.write_text(json.dumps(_box_case(tmp_path, mesh="moved/box.stl"))); assert cli.main(["run", str(f), "--dry-run"]) == 1
+    assert capsys.readouterr().err == f"layerwise: mesh not found: {tmp_path}/moved/box.stl (paths are relative to the case file)\n"
+    assert cli.main(["inspect", str(tmp_path / "nope.stl")]) == 1 and capsys.readouterr().err.startswith("layerwise: mesh not found")
+    assert cli.main(["compare", str(f), str(f)]) == 1 and "mesh not found" in capsys.readouterr().err         # a case that cannot run stops compare too
+
 def test_results_carry_sag_and_the_headline_numbers(tmp_path):
     from layerwise import case as C
     r = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]
@@ -660,7 +688,7 @@ def test_several_load_cases_in_one_run(tmp_path, capsys):
     L = r["load_cases"]; assert set(L) == {"mid arm", "tip"} and r["governing_load_case"] == min(L, key=lambda k: L[k]["load_factor"]) and r["first_failure_N"] == L[r["governing_load_case"]]["first_failure_N"]
     assert L["tip"]["load_factor"] == pytest.approx(L["tip"]["first_failure_N"] / 20, rel=1e-3) and "Governs:" in said and (out / "tip" / "setup.png").exists() and (out / "tip" / "map_build_z.png").exists()
     c["load_cases"][0]["lods"] = 1; (tmp_path / "case.json").write_text(json.dumps(c))
-    with pytest.raises(ValueError, match="unknown key 'lods'"): cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"])
+    assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"]) == 1 and "unknown key 'lods'" in capsys.readouterr().err
 
 def test_3d_view_page_holds_every_element(tmp_path):
     """A run writes view_build_<axis>.html beside its maps: one file, no outside scripts, every solved element in it."""

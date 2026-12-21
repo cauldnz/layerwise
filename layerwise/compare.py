@@ -30,7 +30,7 @@ def results(path, log=print):
     if isinstance(d, list): return d
     from . import cli
     out = os.path.join(os.path.dirname(os.path.abspath(path)), "results", os.path.splitext(os.path.basename(path))[0]); rj = os.path.join(out, "results.json")
-    if not os.path.exists(rj) or os.path.getmtime(rj) < os.path.getmtime(path): log(f"running {path}"); cli.main(["run", path, "--out", out, "--quiet", "--no-summary"])
+    if not os.path.exists(rj) or os.path.getmtime(rj) < os.path.getmtime(path): log(f"running {path}"); cli.call(["run", path, "--out", out, "--quiet", "--no-summary"])   # call, not main: an error in the case must stop the comparison
     return json.load(open(rj))
 
 SLICED_MASS = 0.005                                                           # a slicer's own rounding of filament used

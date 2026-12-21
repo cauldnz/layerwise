@@ -1,5 +1,5 @@
 """Mesh in (STL, OBJ, or a Bambu/Orca 3MF project) and voxel grid out, in millimetres."""
-import json, re, zipfile, numpy as np, trimesh
+import json, os, re, zipfile, numpy as np, trimesh
 
 def _T(s):
     m = np.array((s or "1 0 0 0 1 0 0 0 1 0 0 0").split(), float); return m[:9].reshape(3, 3), m[9:]
@@ -41,6 +41,7 @@ def read_3mf(path):
 def load(path, obj=None, recentre=False):
     """Returns (mesh, info). A 3MF with several objects needs obj, an index or a name: there is no default."""
     info = {}
+    if not os.path.isfile(path): raise ValueError(f"mesh not found: {path}")
     if str(path).lower().endswith(".3mf"):
         objs, pr = read_3mf(path); info["objects"] = [n for n, _ in objs]; info["print"] = pr; names = [n for n, _ in objs]
         if isinstance(obj, str) and obj.isdigit() and obj not in names: obj = int(obj)

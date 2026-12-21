@@ -1,4 +1,5 @@
-"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]"""
+"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]
+A mistake in a case or a mesh is answered with one or two lines on stderr and exit code 1; --debug on any command shows the traceback."""
 import sys, os, json, argparse
 
 def run_cases(a, case, base, out):
@@ -17,7 +18,7 @@ def run_cases(a, case, base, out):
         C.check_keys(sub); d = os.path.join(out, nm.replace("/", "_").replace(" ", "_")); os.makedirs(d, exist_ok=True); f = os.path.join(d, "case.json"); json.dump(sub, open(f, "w"), indent=1); subs.append((nm, d, f))
     for nm, d, f in subs:
         if not a.quiet: print(f"--- load case: {nm}")
-        main(["run", f, "--out", d, "--no-summary"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
+        call(["run", f, "--out", d, "--no-summary"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
     if a.dry_run: print("Nothing was solved. Look at setup.png in each of: " + ", ".join(d for _, d, _ in subs)); return 0
     res = {nm: {r["build_axis"]: r for r in json.load(open(os.path.join(d, "results.json")))} for nm, d, _ in subs}; out_list = []
     for b in next(iter(res.values())):
@@ -44,15 +45,23 @@ def run_cases(a, case, base, out):
     return 0
 
 def main(argv=None):
+    try: return call(argv)
+    except (ValueError, RuntimeError) as e:                                  # a mistake in the case or the mesh: the message is the answer, the traceback is noise
+        if "--debug" in (sys.argv[1:] if argv is None else argv): raise
+        print(f"layerwise: {e}", file=sys.stderr); return 1
+
+def call(argv=None):
+    """main without the catch, for callers that deal with the error themselves."""
+    dbg = argparse.ArgumentParser(add_help=False); dbg.add_argument("--debug", action="store_true", help="show the Python traceback when a run stops on an error")
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run"); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
+    r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: the noise floor for comparing two designs on one grid size")
-    c = sub.add_parser("compare"); c.add_argument("a"); c.add_argument("b")
-    e = sub.add_parser("expand"); e.add_argument("case")
-    i = sub.add_parser("inspect"); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
-    m = sub.add_parser("materials"); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
+    c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a"); c.add_argument("b")
+    e = sub.add_parser("expand", parents=[dbg]); e.add_argument("case")
+    i = sub.add_parser("inspect", parents=[dbg]); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
+    m = sub.add_parser("materials", parents=[dbg]); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
     a = ap.parse_args(argv)
     if a.cmd == "inspect":
         from .inspect import inspect

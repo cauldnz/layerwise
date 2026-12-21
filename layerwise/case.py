@@ -4,7 +4,7 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 (fixed regions, springs, push-only planes such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
-import difflib, json, os, time, numpy as np, scipy.sparse as sp
+import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
@@ -37,6 +37,40 @@ def check_keys(case):
         for i, q in enumerate(case.get(kind + "s", [])): chk(q, kind, f"{kind} {i + 1}"); sel(q.get("where", {}), f"{kind} {i + 1}, where")
     for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
+
+def tidy(case, base="."):
+    """The case as the run reads it, checked: known keys, then values. Axes and directions are taken in any letter case, one
+    `keep` selector without its list is wrapped, and a value the run could not use stops it here, named, not deep in the solve."""
+    case = copy.deepcopy(case); W = library.word; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case.get("parts", []))] or ["part"]
+    if isinstance(case.get("keep"), dict): case["keep"] = [case["keep"]]
+    check_keys(case)
+    def three(v, where, takes, free=False):
+        if not (isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) or free and x is None for x in v)): raise ValueError(f"{where}: got {json.dumps(v)}, takes {takes}")
+    def sel(s, where):
+        if not isinstance(s, dict): raise ValueError(f"{where}: got {json.dumps(s)}, takes a selector such as {{\"plane\": {{\"axis\": \"x\", \"at\": \"max\"}}}}")
+        if "part" in s and s["part"] not in names: raise ValueError(f"{where}: no part called {s['part']!r}. The parts are: {', '.join(map(repr, names))}")
+        for k in ("facing", "outermost"):
+            if k in s: s[k] = W(s[k], "direction", f"{where}, {k}")
+        for k in ("plane", "cylinder"):
+            if isinstance(s.get(k), dict) and "axis" in s[k]: s[k]["axis"] = W(s[k]["axis"], "axis", f"{where}, {k}, axis")
+        for q in s.get("all", []): sel(q, where)
+    if "build_axis" in case: case["build_axis"] = W(case["build_axis"], ("x", "y", "z", "all", "as_sliced"), "build_axis")
+    if "view" in case: case["view"] = W(case["view"], ("x", "y", "z", "all"), "view")
+    if "h" in case and not (isinstance(case["h"], (int, float)) and not isinstance(case["h"], bool) and case["h"] > 0): raise ValueError(f"h: got {json.dumps(case['h'])}, takes a grid size in mm above zero")
+    for i, q in enumerate(case.get("parts", [])):
+        if "build_axis" in q: q["build_axis"] = W(q["build_axis"], "axis", f"part {i + 1}, build_axis")
+    for q in [case] + case.get("parts", []):
+        if "mesh" in q and not os.path.isfile(os.path.join(base, q["mesh"])): raise ValueError(f"mesh not found: {os.path.join(base, q['mesh'])} (paths are relative to the case file)")
+    for i, q in enumerate(case.get("supports", [])):
+        if "pushes" in q: q["pushes"] = W(q["pushes"], "direction", f"support {i + 1}, pushes")
+        sel(q.get("where", {}), f"support {i + 1}, where")
+    for i, q in enumerate(case.get("loads", [])):
+        if "force" in q: three(q["force"], f"load {i + 1}, force", "three numbers [x, y, z] in newtons")
+        if "displacement" in q: three(q["displacement"], f"load {i + 1}, displacement", "three values [x, y, z] in mm, null for a direction left free", True)
+        sel(q.get("where", {}), f"load {i + 1}, where")
+    for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
+    for i, q in enumerate((case.get("modal") or {}).get("masses", [])): sel(q.get("where", {}), f"modal mass {i + 1}, where")
+    return case
 
 def restrained(M, fixed, spring, contact, F, names):
     """Before solving: every connected piece that carries load needs something that can hold it along the load. Returns
@@ -147,7 +181,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve. shift: move the grid
     origin this fraction of a cell, to measure how much of a result is where the grid happens to fall."""
     if "load_cases" in case: raise ValueError('"load_cases" runs through the command line: layerwise run case.json (it runs each one and puts the results together)')
-    check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+    case = tidy(library.expand(tidy(case, base), base), base); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
         lo = np.min([m.bounds[0] for m, _ in loaded], 0) - shift * h; n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
