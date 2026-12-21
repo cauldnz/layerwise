@@ -1,9 +1,9 @@
 ---
-name: print-strength
+name: layerwise
 description: Simulate a load-bearing FDM 3D-printed part as printed (layers, walls, infill) to predict where and at what load it first fails, pick the print orientation, and check whether a design change helped. Use for brackets, hooks, clips, handles and other printed parts that carry load, from an STL, OBJ or 3MF.
 ---
 
-# print-strength
+# layerwise
 
 Test a printed part before it is printed, then improve it one measured change at a time. A run says at what load the
 plastic first fails, where, whether along the layers or between them, and which way up is strongest.
