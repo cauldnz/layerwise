@@ -44,7 +44,10 @@ the run and says so.
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
    into the same folder overwrites the first. A key the case schema does not know stops the run.
-6. **Look at the map** before quoting a number. It carries the same support and load marks as `setup.png`, each
+6. **Look at the map** before quoting a number. The run also writes `view_build_<axis>.html` beside each map: the same
+   result in 3D, one file that opens in any browser with nothing to install. Drag to turn it, pinch or scroll to zoom,
+   and use the cut slider to slice it open along x, y or z and see the stress inside. Give this file to the user when
+   they want to look for themselves. It carries the same support and load marks as `setup.png`, each
    support with its reaction at the first-failure load, a solid green box where to add plastic and a dashed cyan box
    where plastic is doing little. Check the red is where the part is thin or the layers are being pulled apart.
 7. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the

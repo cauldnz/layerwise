@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>layerwise 3D view</title>
+<style>
+html,body{margin:0;height:100%;background:#f3f3f1;color:#1a1a1a;font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#ov{pointer-events:none}
+#top{position:absolute;left:10px;right:10px;top:8px;pointer-events:none}#top b{font-size:15px}#top div{color:#444;font-size:12.5px;max-width:60em}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:8px 10px;background:rgba(255,255,255,.92);border-top:1px solid #d5d5d0;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.seg{display:inline-flex;border:1px solid #9a9a94;border-radius:6px;overflow:hidden}.seg button{border:0;background:#fff;padding:6px 9px;font:inherit;color:inherit}.seg button+button{border-left:1px solid #c8c8c2}
+.seg button.on{background:#1a1a1a;color:#fff}label{display:inline-flex;gap:5px;align-items:center}input[type=range]{width:min(42vw,220px)}
+#key{position:absolute;right:10px;top:64px;width:16px;height:min(38vh,220px);border:1px solid #777;background:linear-gradient(#7a0403,#d93806,#fb8022,#eecf3a,#a4fc3c,#32f298,#18d5cc,#4686fb,#30123b)}
+#key span{position:absolute;right:20px;font-size:11px;color:#333;white-space:nowrap;transform:translateY(-50%)}
+#leg{position:absolute;left:10px;top:64px;font-size:12px;max-width:min(72vw,30em)}#leg summary{display:inline-block;list-style:none;border:1px solid #9a9a94;border-radius:6px;background:#fff;padding:4px 9px;margin-bottom:4px}#leg summary::-webkit-details-marker{display:none}#legb{background:rgba(255,255,255,.88);padding:5px 7px;border-radius:6px;pointer-events:none}#leg i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#555}
+</style></head><body><div id="wrap"><canvas id="gl"></canvas><canvas id="ov"></canvas>
+<div id="top"><b id="title"></b><div id="head"></div></div><details id="leg"><summary>Key</summary><div id="legb"></div></details>
+<div id="key"><span style="top:0">1 = first failure</span><span style="top:50%">0.5</span><span style="top:100%">0</span></div><div id="msg">loading…</div>
+<div id="bar">
+ <span class="seg" id="mode"><button data-m="worst" class="on">Worst</button><button data-m="in">Along layers</button><button data-m="il">Between layers</button><button data-m="plain">Plain</button></span>
+ <label>Cut <span class="seg" id="axis"><button data-a="0">x</button><button data-a="1">y</button><button data-a="2">z</button></span><input type="range" id="cut" min="0" max="1000" value="1000"></label>
+ <label><input type="checkbox" id="marks" checked>Supports and loads</label>
+ <span class="seg"><button id="reset">Reset view</button></span>
+</div></div>
+<script>
+"use strict";
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id), gl = $("gl").getContext("webgl", {antialias: true}), ov = $("ov").getContext("2d");
+$("title").textContent = D.title; $("head").textContent = D.head;
+$("leg").open = innerWidth > 700; $("legb").innerHTML = D.groups.map(g => `<div><i style="background:${g.colour}"></i>${g.text}</div>`).join("") +
+  (D.hot.length ? `<div><i style="background:#fff;border:2px solid #000;border-radius:50%;box-sizing:border-box"></i>where it first fails (${D.hot[0].kind})</div>` : "") +
+  (D.boxes.some(b => b.kind == "add") ? `<div><i style="background:#39ff14"></i>add plastic here</div>` : "") + (D.boxes.some(b => b.kind == "remove") ? `<div><i style="background:#00e5ff"></i>plastic doing little</div>` : "") +
+  `<div><i style="background:#9b9b9b"></i>grey: beside a support or load, not checked</div><div>build direction: ${D.build} (black arrow)</div>`;
+const turbo = t => { t = Math.min(1, Math.max(0, t)); const p = (c) => c[0] + t * (c[1] + t * (c[2] + t * (c[3] + t * (c[4] + t * c[5]))));
+  return [p([0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943]), p([0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604]), p([0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973])].map(v => Math.min(1, Math.max(0, v))); };
+const LUT = Array.from({length: 256}, (_, i) => turbo(i / 200));
+let N, I, J, K, FIN, FIL, OK, occ, dims = D.dims, h = D.h, lo = D.lo, mode = "worst", cutAxis = D.view, cutT = 1, nverts = 0;
+const prog = (() => { const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }, p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, "attribute vec3 p,n,c;uniform mat4 M;uniform mat3 R;varying vec3 v;void main(){float s=0.5+0.5*abs((R*n).z)+0.12*(R*n).y;v=c*s;gl_Position=M*vec4(p,1.);}"));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, "precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}")); gl.linkProgram(p); gl.useProgram(p); return p; })();
+const pprog = (() => { const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }, p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, "attribute vec3 p,c;uniform mat4 M;uniform float s;varying vec3 v;void main(){v=c;gl_Position=M*vec4(p,1.);gl_PointSize=s;}"));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, "precision mediump float;varying vec3 v;void main(){gl_FragColor=vec4(v,1.);}")); gl.linkProgram(p); return p; })();
+const hex = c => [1, 3, 5].map(i => parseInt(c.substr(i, 2), 16) / 255), PP = [], PC = []; for (const g of D.groups) { const c = hex(g.colour); for (const p of g.pts) { PP.push(...p); PC.push(...c); } }
+const pbuf = [gl.createBuffer(), gl.createBuffer()]; let npts = 0;
+const buf = ["p", "n", "c"].map(a => ({loc: gl.getAttribLocation(prog, a), b: gl.createBuffer()}));
+const DIR = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const QUAD = DIR.map(d => { const a = d.findIndex(v => v), u = (a + 1) % 3, w = (a + 2) % 3, s = d[a] > 0 ? 1 : 0, c = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]];
+  return c.map(([x, y]) => { const q = [0, 0, 0]; q[a] = s; q[u] = d[a] > 0 ? x : y; q[w] = d[a] > 0 ? y : x; return q; }); });
+function build() {
+  const [nx, ny, nz] = dims, lim = Math.round(cutT * dims[cutAxis]), C = [I, J, K][cutAxis], P = [], Nn = [], Cc = [];
+  for (let e = 0; e < N; e++) { if (C[e] >= lim) continue; const i = I[e], j = J[e], k = K[e];
+    let col = [0.78, 0.78, 0.76]; if (mode != "plain") { if (!OK[e]) col = [0.61, 0.61, 0.61]; else col = LUT[mode == "in" ? FIN[e] : mode == "il" ? FIL[e] : Math.max(FIN[e], FIL[e])]; }
+    for (let f = 0; f < 6; f++) { const d = DIR[f], a = i + d[0], b = j + d[1], c = k + d[2];
+      if (a >= 0 && b >= 0 && c >= 0 && a < nx && b < ny && c < nz && occ[(a * ny + b) * nz + c] && [a, b, c][cutAxis] < lim) continue;
+      for (const q of QUAD[f]) { P.push(lo[0] + (i + q[0]) * h, lo[1] + (j + q[1]) * h, lo[2] + (k + q[2]) * h); Nn.push(d[0], d[1], d[2]); Cc.push(col[0], col[1], col[2]); } } }
+  [P, Nn, Cc].forEach((a, n) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf[n].b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); });
+  const edge = lo[cutAxis] + lim * h + h / 2, vp = [], vc = []; for (let n = 0; n < PP.length; n += 3) if (PP[n + cutAxis] <= edge) { vp.push(PP[n], PP[n + 1], PP[n + 2]); vc.push(PC[n], PC[n + 1], PC[n + 2]); }   // marks on the part that is cut away go with it
+  [vp, vc].forEach((a, n) => { gl.bindBuffer(gl.ARRAY_BUFFER, pbuf[n]); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); }); npts = vp.length / 3;
+  nverts = P.length / 3; draw();
+}
+// camera: orbit about the part's centre; "up" on screen is the axis the loads act against
+const ctr = [0, 1, 2].map(a => lo[a] + dims[a] * h / 2), size = Math.hypot(...dims) * h, cam0 = {yaw: -0.7, pitch: 0.42, dist: size * 1.55, pan: [0, 0]}; let cam = {...cam0, pan: [0, 0]};
+const U = (() => { const up = D.up, a = Math.abs(up) - 1, s = Math.sign(up), m = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = (a + 1) % 3, c = (a + 2) % 3; m[1][a] = s; m[2][b] = 1; m[0][c] = s; return m; })();   // rows: screen x, y, z in model axes
+const mul3 = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+function rot() { const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  return mul3([[1, 0, 0], [0, cp, -sp], [0, sp, cp]], mul3([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], U)); }
+let R, W, H, F;
+const eye = p => { const q = [0, 1, 2].map(i => R[i][0] * (p[0] - ctr[0]) + R[i][1] * (p[1] - ctr[1]) + R[i][2] * (p[2] - ctr[2])); return [q[0] + cam.pan[0], q[1] + cam.pan[1], q[2] - cam.dist]; };
+const scr = p => { const q = eye(p); return q[2] > -1e-3 ? null : [W / 2 + F * q[0] / -q[2], H / 2 - F * q[1] / -q[2]]; };
+function draw() {
+  const c = $("gl"), dpr = Math.min(2, devicePixelRatio || 1); W = c.clientWidth; H = c.clientHeight;
+  for (const k of [c, $("ov")]) if (k.width != W * dpr || k.height != H * dpr) { k.width = W * dpr; k.height = H * dpr; }
+  R = rot(); F = 1.1 * Math.min(W, H); const near = Math.max(cam.dist - size, size * 0.01), far = cam.dist + size, t = [cam.pan[0], cam.pan[1], -cam.dist];
+  const V = [0, 1, 2].map(i => [R[i][0], R[i][1], R[i][2], t[i] - (R[i][0] * ctr[0] + R[i][1] * ctr[1] + R[i][2] * ctr[2])]);
+  const Pm = [[2 * F / W, 0, 0, 0], [0, 2 * F / H, 0, 0], [0, 0, -(far + near) / (far - near), -2 * far * near / (far - near)], [0, 0, -1, 0]], M = new Float32Array(16);
+  for (let r = 0; r < 4; r++) for (let q = 0; q < 4; q++) M[q * 4 + r] = Pm[r][0] * V[0][q] + Pm[r][1] * V[1][q] + Pm[r][2] * V[2][q] + (q == 3 ? Pm[r][3] : 0);
+  gl.viewport(0, 0, c.width, c.height); gl.clearColor(0.953, 0.953, 0.945, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  gl.useProgram(prog); buf.forEach(q => { gl.bindBuffer(gl.ARRAY_BUFFER, q.b); gl.enableVertexAttribArray(q.loc); gl.vertexAttribPointer(q.loc, 3, gl.FLOAT, false, 0, 0); });
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog, "M"), false, M); gl.uniformMatrix3fv(gl.getUniformLocation(prog, "R"), false, new Float32Array([0, 1, 2].flatMap(j => [R[0][j], R[1][j], R[2][j]])));
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 2); gl.drawArrays(gl.TRIANGLES, 0, nverts); gl.disable(gl.POLYGON_OFFSET_FILL);
+  if ($("marks").checked && npts) { gl.useProgram(pprog); ["p", "c"].forEach((a, n) => { const l = gl.getAttribLocation(pprog, a); gl.bindBuffer(gl.ARRAY_BUFFER, pbuf[n]); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 0, 0); });
+    gl.uniformMatrix4fv(gl.getUniformLocation(pprog, "M"), false, M); gl.uniform1f(gl.getUniformLocation(pprog, "s"), 4 * dpr); gl.drawArrays(gl.POINTS, 0, npts); }
+  overlay(dpr);
+}
+function arrow(a, b, col, label, dash) { const p = scr(a), q = scr(b); if (!p || !q) return; const an = Math.atan2(q[1] - p[1], q[0] - p[0]);
+  ov.strokeStyle = ov.fillStyle = col; ov.lineWidth = 3; ov.setLineDash(dash ? [6, 4] : []); ov.beginPath(); ov.moveTo(...p); ov.lineTo(q[0] - 9 * Math.cos(an), q[1] - 9 * Math.sin(an)); ov.stroke(); ov.setLineDash([]);
+  ov.beginPath(); ov.moveTo(...q); ov.lineTo(q[0] - 13 * Math.cos(an - 0.4), q[1] - 13 * Math.sin(an - 0.4)); ov.lineTo(q[0] - 13 * Math.cos(an + 0.4), q[1] - 13 * Math.sin(an + 0.4)); ov.fill();
+  if (label) { ov.font = "bold 12px system-ui"; const w = ov.measureText(label).width, x = p[0] - 12 * Math.cos(an) - w / 2, y = p[1] - 12 * Math.sin(an); ov.fillStyle = "rgba(255,255,255,.85)"; ov.fillRect(x - 3, y - 9, w + 6, 16); ov.fillStyle = col; ov.fillText(label, x, y + 3); } }
+function overlay(dpr) {
+  ov.setTransform(dpr, 0, 0, dpr, 0, 0); ov.clearRect(0, 0, W, H); const L = size * 0.2;
+  if ($("marks").checked) {
+    for (const g of D.groups) { if (g.vec) arrow(g.at.map((v, i) => v - L * g.vec[i]), g.at, g.colour, g.label, g.kind == "displacement"); }
+    for (const b of D.boxes) { const [a, c] = b.box, P = k => scr([k & 1 ? c[0] : a[0], k & 2 ? c[1] : a[1], k & 4 ? c[2] : a[2]]); ov.strokeStyle = b.kind == "add" ? "#1fbf00" : "#00a9c0"; ov.lineWidth = 2; ov.setLineDash(b.kind == "add" ? [] : [6, 4]);
+      for (const [m, n] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) { const p = P(m), q = P(n); if (p && q) { ov.beginPath(); ov.moveTo(...p); ov.lineTo(...q); ov.stroke(); } } ov.setLineDash([]); }
+    if (D.hot.length && mode != "plain") { const s = scr(D.hot[0].at); if (s) { ov.lineWidth = 4; ov.strokeStyle = "#000"; ov.beginPath(); ov.arc(s[0], s[1], 11, 0, 7); ov.stroke(); ov.lineWidth = 2; ov.strokeStyle = "#fff"; ov.beginPath(); ov.arc(s[0], s[1], 11, 0, 7); ov.stroke(); } }
+  }
+  const b = "xyz".indexOf(D.build), base = [lo[0] - 0.06 * size, lo[1] - 0.06 * size, lo[2] - 0.06 * size], tip = base.slice(); tip[b] += 0.25 * size; arrow(base, tip, "#111", "build", false);   // layers stack along this arrow
+}
+// pointer: one finger or left drag turns, two fingers or right drag pan, pinch or wheel zooms
+const pts = new Map(); let last = null; const cv = $("gl");
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY, e.button]); last = null; });
+cv.addEventListener("pointerup", e => { pts.delete(e.pointerId); last = null; }); cv.addEventListener("pointercancel", e => { pts.delete(e.pointerId); last = null; });
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("pointermove", e => { if (!pts.has(e.pointerId)) return; const o = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY, o[2]]); const a = [...pts.values()];
+  if (a.length == 1) { const dx = e.clientX - o[0], dy = e.clientY - o[1]; if (o[2] == 2 || e.shiftKey) { cam.pan[0] += dx * cam.dist / F; cam.pan[1] -= dy * cam.dist / F; } else { cam.yaw += dx * 0.008; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.008)); } }
+  else if (a.length == 2) { const d = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), m = [(a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2];
+    if (last) { cam.dist = Math.max(size * 0.15, Math.min(size * 8, cam.dist * last.d / d)); cam.pan[0] += (m[0] - last.m[0]) * cam.dist / F; cam.pan[1] -= (m[1] - last.m[1]) * cam.dist / F; } last = {d, m}; }
+  requestAnimationFrame(draw); });
+cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(size * 0.15, Math.min(size * 8, cam.dist * Math.exp(e.deltaY * 0.0012))); requestAnimationFrame(draw); }, {passive: false});
+const seg = (id, key, fn) => $(id).addEventListener("click", e => { const v = e.target.dataset[key]; if (v === undefined) return; [...$(id).children].forEach(b => b.classList.toggle("on", b == e.target)); fn(v); });
+seg("mode", "m", v => { mode = v; $("key").style.display = v == "plain" ? "none" : ""; build(); }); seg("axis", "a", v => { cutAxis = +v; build(); });
+$("axis").children[cutAxis].classList.add("on"); let pend = 0; $("cut").addEventListener("input", e => { cutT = e.target.value / 1000; if (!pend) pend = requestAnimationFrame(() => { pend = 0; build(); }); });
+$("marks").addEventListener("change", draw); $("reset").addEventListener("click", () => { cam = {...cam0, pan: [0, 0]}; draw(); }); addEventListener("resize", draw);
+(async () => { const raw = Uint8Array.from(atob(D.b64), c => c.charCodeAt(0)), ab = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  N = D.n; I = new Uint16Array(ab, 0, N); J = new Uint16Array(ab, 2 * N, N); K = new Uint16Array(ab, 4 * N, N); FIN = new Uint8Array(ab, 6 * N, N); FIL = new Uint8Array(ab, 7 * N, N); OK = new Uint8Array(ab, 8 * N, N);
+  occ = new Uint8Array(dims[0] * dims[1] * dims[2]); for (let e = 0; e < N; e++) occ[(I[e] * dims[1] + J[e]) * dims[2] + K[e]] = 1; $("msg").remove(); build(); })().catch(e => { $("msg").textContent = "This browser could not open the model: " + e.message; });
+</script></body></html>

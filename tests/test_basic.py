@@ -651,3 +651,14 @@ def test_several_load_cases_in_one_run(tmp_path, capsys):
     assert L["tip"]["load_factor"] == pytest.approx(L["tip"]["first_failure_N"] / 20, rel=1e-3) and "Governs:" in said and (out / "tip" / "setup.png").exists() and (out / "tip" / "map_build_z.png").exists()
     c["load_cases"][0]["lods"] = 1; (tmp_path / "case.json").write_text(json.dumps(c))
     with pytest.raises(ValueError, match="unknown key 'lods'"): cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"])
+
+def test_3d_view_page_holds_every_element(tmp_path):
+    """A run writes view_build_<axis>.html beside its maps: one file, no outside scripts, every solved element in it."""
+    import base64, gzip, re, json as J
+    from layerwise import cli
+    case = _box_case(tmp_path); (tmp_path / "case.json").write_text(J.dumps(case)); assert cli.main(["run", str(tmp_path / "case.json"), "--quiet", "--no-summary"]) == 0
+    res = J.load(open(tmp_path / "results" / "results.json"))[0]; html = (tmp_path / "results" / f"view_build_{res['build_axis']}.html").read_text()
+    assert "http://" not in html and "https://" not in html and "<script src" not in html
+    d = J.loads(re.search(r"const D = (\{.*?\});\n", html, re.S).group(1)); raw = gzip.decompress(base64.b64decode(d["b64"]))
+    assert d["n"] == res["elements"] and len(raw) == 9 * d["n"] and d["build"] == res["build_axis"]
+    assert [g["kind"] for g in d["groups"]].count("force") == 1 and d["up"] in (-3, -2, -1, 1, 2, 3)

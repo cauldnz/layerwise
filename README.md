@@ -47,6 +47,9 @@ real CC BY models to try it on.
   kinds of part; `layerwise expand` shows what it wrote. [Why these ten](docs/load-cases.md).
 - **What to change next.** Each run lists the hot spots, how much plastic is idle, a smooth score for telling
   whether a small change helped, and a coarse map of where to add plastic and where to take it away.
+- **A 3D view you can turn.** Every run writes one HTML file per orientation beside its maps: the part coloured by
+  how hard it is working, with the supports, loads and the place it first fails marked. Drag, zoom, and cut it open
+  with a slider. No install and no network: it is a single file.
 - **Did the change help.** `layerwise compare old/results.json new/results.json` prints one small table and says
   which design is better on what, and which differences are within grid noise.
 
