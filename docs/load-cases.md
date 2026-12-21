@@ -60,7 +60,8 @@ load case.
 - `clip` splits the jaws at the middle of the part unless `split` says where the slot is.
 - `lug` and `beam` have run only on test blocks, not on a published model yet.
 - `j_hook` and `over_edge_hook` do not find their own geometry: the bar's centre and radius, and the slot's seat and
-  two faces, are coordinates you read off `layerwise inspect` or the CAD. Check them with `--dry-run`.
+  two faces, are coordinates you read off `layerwise inspect` or the CAD. Check them with `--dry-run`. `examples/bungee_hook`
+  and `examples/shower_hook` are worked cases, with `keep` on the parts the load does not show.
 - `j_hook` holds the bar seat rigidly, so a hook that would open and slide off the bar is not seen.
 - `over_edge_hook` is one direction per load case. Put it in `load_cases` twice, straight down and with `"tug": 45`:
   the tug usually governs, because the hook pivots on the panel's edge. The panel is rigid and frictionless.

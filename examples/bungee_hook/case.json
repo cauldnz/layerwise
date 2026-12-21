@@ -1,0 +1,11 @@
+{
+  "mesh": "bungee_hook.stl",
+  "h": 0.75,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 6, "line": 0.42, "top": 5, "bottom": 4, "layer": 0.2, "infill": 0.5},
+  "load_case": {"type": "j_hook", "bar": {"axis": "z", "center": [10.1, 60.9], "radius": 11.5}, "pull": "-y", "force": 150,
+                "grip": {"all": [{"cylinder": {"axis": "z", "center": [0, 16.7, 0], "radius": 5.9}}, {"box": {"min": [-6, 10.5, -1], "max": [6, 15.5, 9]}}, {"surface": true}]}},
+  "keep": [{"box": {"min": [3, 32, -1], "max": [11, 50, 14]}}, {"box": {"min": [17, 52, -1], "max": [32, 83, 14]}}],
+  "view": "z"
+}
