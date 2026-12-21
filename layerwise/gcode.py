@@ -15,12 +15,12 @@ def print_time_min(path):
     t = sum(float(x) * {"d": 1440, "h": 60, "m": 1, "s": 1 / 60}[u] for x, u in re.findall(r"(\d+(?:\.\d+)?)\s*([dhms])", m.group(1)))
     return round(t, 1) if t > 0 else None
 
-def read(path, h):
+def read(path, h, shift=0.0):
     exe = fea.core_path()
     if not exe: raise RuntimeError("reading G-code needs the Rust core: cd core && cargo build --release")
     with tempfile.TemporaryDirectory() as d:
-        out = os.path.join(d, "grid.bin"); run = subprocess.run([exe, "gcode", path, str(h), out], capture_output=True, text=True)
-        if run.returncode != 0: raise RuntimeError("G-code reader failed: " + run.stderr[-400:])
+        out = os.path.join(d, "grid.bin"); run = subprocess.run([exe, "gcode", path, str(h), out] + ([str(shift)] if shift else []), capture_output=True, text=True)
+        if run.returncode != 0: raise RuntimeError("G-code reader failed" + (" (a grid shift needs a core built from this checkout: cd core && cargo build --release)" if shift else "") + ": " + run.stderr[-400:])
         raw = open(out, "rb").read()
     info = json.loads(run.stdout); info["print_time_min"] = print_time_min(path); n = np.frombuffer(raw, "<u4", 3, 4).astype(int); lo = np.frombuffer(raw, "<f8", 3, 16); a = np.frombuffer(raw, "<f4", offset=48).reshape(5, *n)
     return dict(n=n, lo=lo.copy(), h=h, wall=a[0], skin=a[1], infill=a[2], cos2=a[3], sin2=a[4], info=info)
@@ -29,6 +29,13 @@ def as_sliced(g, shell_at=0.5):
     """(solid, shell, fill): cells with plastic, cells that are mostly wall or skin, and each cell's fill (0 to 1)."""
     cell = g["h"] ** 3; dense = (g["wall"] + g["skin"]) / cell; fill = np.clip((g["wall"] + g["skin"] + g["infill"]) / cell, 0, 1)
     return fill > 0.02, dense >= shell_at, fill
+
+def infill_fill(g, core):
+    """The sparse infill's own fill: infill plastic over cell volume, in core cells that hold no wall or skin. Cells that
+    straddle the inner wall are left out; counting them made the figure grow with the grid size (issue 82)."""
+    cell = g["h"] ** 3; pure = core & ((g["wall"] + g["skin"]) / cell < 0.02)
+    if pure.sum() >= 20: return float((g["infill"][pure] / cell).mean())
+    return float(np.clip((g["wall"] + g["skin"] + g["infill"])[core] / cell, 0, 1).mean()) if core.any() else 1.0   # too thin to have such cells: every core cell, as before
 
 def bead_bins(g, shell, aligned_at=0.8):
     """Per cell: the bead direction bin (fea.BINS over 180 degrees, as the slicer sees it), or -1 where the cell is not

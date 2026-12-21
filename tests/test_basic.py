@@ -301,9 +301,9 @@ def test_compare(tmp_path, capsys):
     assert cli.main(["compare", str(tmp_path / "a.json"), str(tmp_path / "b.json")]) == 0; t = capsys.readouterr().out
     line = lambda k: next(l for l in t.splitlines() if l.startswith(k))
     assert "+15.0%" in line("first failure") and "5%" in line("first failure") and line("first failure").endswith("B better")       # measured spread used
-    assert line("sag").endswith("within grid noise") and line("mass").endswith("within grid noise") and "moved 20 mm" in line("hot spot")
+    assert line("sag").endswith("within grid noise") and line("mass").endswith("not judged: noise not measured") and "moved 20 mm" in line("hot spot")   # issue 73: no verdict from a default floor
     assert "B is better on first failure" in t and "measured grid_spread" in t
-    assert "defaults" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
+    assert "noise: not measured" in compare.compare([b], [b]) and "Not judged (" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
 
 def test_compare_runs_case_files(tmp_path):
     from layerwise import compare
@@ -424,7 +424,7 @@ def test_grid_reruns_say_so_and_print_what_moved(tmp_path, capsys):
     f = tmp_path / "case.json"; f.write_text(json.dumps(_box_case(tmp_path))); assert cli.main(["run", str(f), "--grid-shift", "--grid-spread"]) == 0; said = capsys.readouterr().out.splitlines()
     r = json.load(open(tmp_path / "results" / "results.json"))[0]; at = lambda t: next(i for i, l in enumerate(said) if t in l)
     assert at("running again with the grid moved a quarter cell") < at("build z took") + 99 and at("running again on a grid 1.25 times coarser") < at("with both solves") < at("build z: ")
-    assert said[at("  grid shift, build z: mass")].count("%") == 5 and "first failure" in said[at("  grid shift")] and said[at("  grid spread (h 2 and 2.5 mm), build z: mass")].count("%") == 5
+    assert said[at("  grid shift, build z: mass")].count("%") == 6 and "first failure" in said[at("  grid shift")] and said[at("  grid spread (h 2 and 2.5 mm), build z: mass")].count("%") == 6
     assert "h_mm" not in r["grid_shift"] and r["total_s"] >= r["solve_s"] >= 0 and r["slice_s"] == 0 and "seconds" not in r                       # issue #83: slicing, the solver alone, and everything
 
 def test_summary_line_parts():
@@ -568,7 +568,7 @@ def _res(**over):
 
 def test_compare_credits_a_lighter_part_on_the_same_grid():
     from layerwise import compare as X
-    a = _res(); b = _res(mass_g=13.05, strength_to_weight_N_per_g=21.2, strength=dict(median=dict(first_failure_N=276.7)), mesh=dict(volume_cm3=9.79))
+    a = _res(grid_shift=dict(mass_g=0.03, first_failure_N=0.03, sag_mm=0.04, smooth_score_N=0.03, strength_to_weight_N_per_g=0.04)); b = _res(mass_g=13.05, strength_to_weight_N_per_g=21.2, strength=dict(median=dict(first_failure_N=276.7)), mesh=dict(volume_cm3=9.79))
     t = X.compare([a], [b]); assert "B lighter (CAD volume -2.1%" in t and "B is lighter with strength within noise: B is better per gram" in t     # issue #27: this read "Neither design is better"
     assert "lighter" not in X.compare([a], [dict(b, grid_mm=1.25)]).split("WARNING")[0]                                                       # different grids: the sign is not reliable
     assert "lighter" not in X.compare([a], [dict(b, mesh=dict(volume_cm3=10.2))])                                                               # volume up but grid mass down: no verdict
@@ -749,3 +749,18 @@ def test_plastic_that_lifted_off_a_wall_is_checked():
     new = C.run(c, base, log=lambda *x: None)[0]; old = C.run(dict(c, exclude_bearing_only=False), base, log=lambda *x: None)[0]
     assert new["elements_checked"] > old["elements_checked"] and new["first_failure_N"] < 0.8 * old["first_failure_N"]
     assert C.run(dict(c, exclude_bearing_only=True), base, log=lambda *x: None)[0]["first_failure_N"] == new["first_failure_N"]
+
+def test_weakest_spot_sees_a_notch_the_headline_cannot(tmp_path):
+    """Issue 74: a notch a few cells across is too small to move the 99.8th percentile, but it sets the weakest spot."""
+    import trimesh
+    from layerwise import case as C
+    def bar(notch):
+        m = trimesh.creation.box((60, 12, 12)); m.apply_translation((30, 6, 6))
+        if notch: m = m.difference(trimesh.creation.cylinder(3.0, 30, transform=trimesh.transformations.rotation_matrix(np.pi / 2, (1, 0, 0), (0, 0, 0)) @ np.eye(4)).apply_translation((12, 6, 12)))
+        m.export(tmp_path / ("n.stl" if notch else "p.stl")); return "n.stl" if notch else "p.stl"
+    def run(mesh): return C.run(dict(mesh=mesh, h=1.0, build_axis="y", material="PETG", supports=[{"type": "fixed", "where": {"plane": {"axis": "x", "at": "min"}}}],
+                                     loads=[{"force": [0, 0, -20], "where": {"plane": {"axis": "x", "at": "max"}}}]), str(tmp_path), log=lambda *a: None)[0]
+    try: a, b = run(bar(False)), run(bar(True))
+    except Exception as e: pytest.skip(f"no mesh boolean engine here: {e}")
+    assert b["weakest_spot_N"] < 0.85 * a["weakest_spot_N"] and b["first_failure_at"] and all("spot_N" in q and "sets_headline" in q for q in b["hot_spots"])
+    assert abs(b["weakest_spot_at_mm"][0] - 12) < 4 and b["weakest_spot_at_mm"][2] > 8                     # at the notch, on the stretched side

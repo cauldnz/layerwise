@@ -24,6 +24,26 @@ def _cut(M, b, half):
     edges = [M.lo[d] + M.h * np.clip(np.ceil(np.arange(nb[d] + (2 if sh[d] else 1)) * n[d] / nb[d]) - sh[d], 0, n[d]) for d in range(3)]
     return ijk, edges
 
+def _boxes(pool):
+    """Split the True blocks of pool (part, i, j, k) into boxes, largest first: each mask returned is a full box of blocks in one part."""
+    pool = pool.copy(); out = []
+    while pool.any():
+        best = None
+        for p in np.flatnonzero(pool.any((1, 2, 3))):
+            g = pool[p]; n = g.shape; c = np.zeros((n[0] + 1, n[1] + 1, n[2] + 1), int); c[1:, 1:, 1:] = g.cumsum(0).cumsum(1).cumsum(2)
+            for i0 in range(n[0]):
+                for i1 in range(i0 + 1, n[0] + 1):
+                    for j0 in range(n[1]):
+                        for j1 in range(j0 + 1, n[1] + 1):
+                            k0, k1 = np.meshgrid(np.arange(n[2]), np.arange(1, n[2] + 1), indexing="ij")
+                            cnt = c[i1, j1, k1] - c[i0, j1, k1] - c[i1, j0, k1] + c[i0, j0, k1] - c[i1, j1, k0] + c[i0, j1, k0] + c[i1, j0, k0] - c[i0, j0, k0]
+                            full = (k1 > k0) & (cnt == (i1 - i0) * (j1 - j0) * (k1 - k0))
+                            if full.any():
+                                q = np.unravel_index(np.argmax(np.where(full, cnt, 0)), cnt.shape); v = int(cnt[q])
+                                if best is None or v > best[0]: best = (v, p, i0, i1, j0, j1, int(k0[q]), int(k1[q]))
+        _, p, i0, i1, j0, j1, k0, k1 = best; w = np.zeros(pool.shape, bool); w[p, i0:i1, j0:j1, k0:k1] = True; out.append(w); pool &= ~w
+    return out
+
 def regions(M, u, work, near, busy, names, util_scale, block=None, top=3, skip=(), keep=None):
     """M, u: the model and its solution. work: failure index per element at the applied load. near: elements beside a
     support or load. busy: nodes that carry a load or a support reaction. skip: indices of parts to leave out (fixtures).
@@ -45,7 +65,7 @@ def regions(M, u, work, near, busy, names, util_scale, block=None, top=3, skip=(
                         energy_share=round(float(E[w].sum()), 4), energy_per_mass=round(float(E[w].sum() / m[w].sum() * m.sum()), 2), peak_utilisation=round(float(peak[w].max()), 2),
                         score=round(float(score[w].max()), 3), holds_support_or_load=bool(held[w].any()), **({"kept": True} if kept[w].any() else {}))
         def joined(pool, add):
-            st = np.zeros((3, 3, 3, 3), bool); st[1] = ndi.generate_binary_structure(3, 2); lab, k = ndi.label(pool, structure=st); out = [row(lab == i + 1) for i in range(k)]   # blocks sharing a face or an edge, never across parts
+            out = [row(w) for w in _boxes(pool)]                             # joined only into whole boxes, so a region's box_mm never covers a block that is not in it (issue 65)
             for q in out: q["verdict"] = (f"add here: {q['energy_share']:.0%} of the strain energy in {q['mass_g'] / total:.0%} of the mass, peak {q['peak_utilisation']:.2f} of the failure limit" if add else
                                           f"remove here: {q['mass_g'] / total:.0%} of the mass carries {q['energy_share']:.1%} of the strain energy, peak {q['peak_utilisation']:.2f} of the failure limit")
             return sorted(out, key=lambda q: -q["score"] if add else q["energy_per_mass"])

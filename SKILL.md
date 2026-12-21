@@ -235,6 +235,14 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
 - `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
   `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
+- `weakest_spot_N` and `weakest_spot_at_mm`: the load at which the weakest small place reaches its limit, from the
+  failure index averaged over a ball two cells in radius. `first_failure_N` is a percentile over the whole part and
+  cannot see a weak place only a few cells across; this can. When you thicken a hot spot, this is the number that
+  should rise, and `compare` has a row for it. Use it at one grid size only: it rises as the grid is refined. The
+  summary line prints it when it is under 0.8 of first failure.
+- `first_failure_at`: where the headline comes from, up to three clusters of the elements at its percentile level
+  with each one's share. Each hot spot says `sets_headline` (it lies in one of them) and carries its own `spot_N`.
+  A hot spot with `sets_headline` false will not move first failure when you strengthen it; its `spot_N` will.
 - `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
   of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
 - `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
@@ -258,11 +266,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
   under each orientation's summary line, as percentages). This is the noise that matters
   when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
-  of a design. A part with flat faces lined up with the grid barely moves (the L-bracket: 0.1% on mass, up to 2% on
-  first failure); curved parts move more (2 to 6% on mass, up to 3% on first failure, 4 to 11% on sag). Not for
-  sliced runs, whose grid comes from the G-code.
+  of a design, or give `compare` the two case files and it does. Measure it: do not assume it. On eleven example
+  cases first failure moved 1 to 16% (4% at the middle), and the two worst were parts held or loaded on a thin band
+  of nodes, whose size changes as the grid moves. A sliced run can be shifted too and can move more (the sliced
+  L-bracket on its side: 23%), because which cells count as wall depends on where the grid falls. Without a measured
+  figure `compare` says "not judged" for the grid's numbers and gives no verdict on them. Not for a sliced assembly.
 - `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
-  between two grid sizes, a cautious floor that `compare` falls back to.
+  between two grid sizes, a cautious floor that `compare` uses when there is no `grid_shift`.
 - How `compare` judges mass: from G-code (`mass_source: gcode` on both) it is exact to 0.5%. From the grid at one
   `h`, B is called lighter when both its grid mass and its CAD volume went down, whatever the noise figure says, and
   "lighter with strength within noise" is reported as better per gram.

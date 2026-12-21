@@ -79,7 +79,7 @@ profiles. Same warning as above: our predictions, not load ratings.
 |---|---|---|
 | `wall_hook/case.json` | `wall_hook`: back face bonded, 100 N hung 15 mm out, 0.75 mm grid | 358 N on its side (x up), 333 N (y up), 205 N flat on its back (z up) |
 | `spool_holder/case.json` | `cantilever_arm`: plate bonded, 100 N spread along the top of the arm, 1.5 mm grid | 1559 N (x up), 1580 N (y up), 812 N standing up (z up) |
-| `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 528 N, in-layer |
+| `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 527 N, in-layer |
 | `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 21.8 N, in-layer |
 | `tyre_lever/case.json` | `lever`: hook end held over 12 mm, 50 N sideways at the handle end, 0.75 mm grid. It bends about 20 mm at 50 N, more than a linear model is good for, so use it to compare orientations only | 76 N flat as printed (z up), 57 N (x up), 38 N on end (y up) |
 | `riser/case.json` | `foot`: 1000 N pressed on top, 1.5 mm grid, 15 % infill | 76.9 kN, between layers; buckling 98.5 kN |

@@ -5,6 +5,7 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
 import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
+import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
@@ -135,18 +136,34 @@ def first_failure(r, ok, P, pct=99.8):
     worst = max(float(fin.max()), float(fil.max()), 1e-12)
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
 
+def spots(M, r, ok, P, h, pct=99.8):
+    """Two things first_failure cannot say (issue 74). Where the headline comes from: the clusters of elements at or above
+    its percentile level. And how strong the weakest small place is: the failure index averaged over a ball two cells in
+    radius (1.5 mm at most), which a notch only a few cells across can move though the percentile cannot see it. That
+    local figure is steadier than the single worst element, and it is for comparing versions at one grid size: it rises
+    as the grid is refined, as any peak does. Returns (index of the weakest spot's element, its load, the local field, clusters)."""
+    ei, ej, ek = M.eijk; n = M.solid.shape; R = min(2 * h, 1.5); k = int(np.ceil(R / h)); g = np.mgrid[-k:k + 1, -k:k + 1, -k:k + 1]; K = ((g ** 2).sum(0) * h * h <= R * R + 1e-9).astype(float)
+    W = np.zeros(n); W[ei, ej, ek] = ok; den = np.maximum(ndi.convolve(W, K, mode="constant"), 1.0); loc = np.zeros(len(ei)); raw = np.maximum(r["fi_in"], r["fi_il"])
+    for key in ("fi_in", "fi_il"):
+        A = np.zeros(n); A[ei, ej, ek] = np.where(ok, r[key], 0.0); loc = np.maximum(loc, (ndi.convolve(A, K, mode="constant") / den)[ei, ej, ek])
+    loc = np.where(ok, loc, 0.0); e = int(np.argmax(loc)); level = P / max(first_failure(r, ok, P, pct)["first_failure_N"], 1e-12)
+    top = np.zeros(n, bool); top[ei, ej, ek] = ok & (raw >= level); lab, m = ndi.label(top, structure=np.ones((3, 3, 3))); size = np.bincount(lab.ravel())[1:]; cl = []
+    for i in np.argsort(-size)[:3]:
+        w = lab[ei, ej, ek] == i + 1; cl.append(dict(at_mm=[round(float(v), 1) for v in M.ec[w].mean(0)], share=round(float(size[i] / max(size.sum(), 1)), 2)))
+    return e, round(P / max(float(loc[e]), 1e-12), 1), loc, cl
+
 def print_settings(cp, base=None):
     """The case's (or a part's) slicer settings over the defaults; infill stiffness from its density unless given."""
     pr = dict(base or fea.PRINT); pr.update(cp)
     if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
     return pr
 
-def as_sliced(mesh, path, h, b="z", on_bed=True):
+def as_sliced(mesh, path, h, b="z", on_bed=True, shift=0.0):
     """The grid, shell and plastic volume from G-code of the mesh printed with mesh axis b up, turned back to mesh axes so
     selectors and results stay in mesh coordinates. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
-    g = G.read(path, h); _, shell, fill = G.as_sliced(g); bead, share = G.bead_bins(g, shell); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
-    lo = np.array([lo[0] - 0.04, lo[1] - 0.04, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
-    solid = voxelise(m, h, lo, g["n"])[0]; core = solid & ~shell; f = float(fill[core].mean()) if core.any() else 1.0
+    g = G.read(path, h, shift); _, shell, fill = G.as_sliced(g); bead, share = G.bead_bins(g, shell); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
+    lo = np.array([lo[0] - 0.04 - shift * h, lo[1] - 0.04 - shift * h, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
+    solid = voxelise(m, h, lo, g["n"])[0]; f = G.infill_fill(g, solid & ~shell)
     return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
@@ -163,7 +180,7 @@ def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
         g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
         glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
         k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
-        shell[tuple(idx.T)] = sh[k]; core = ~sh[k]; f = float(fill[k][core].mean()) if core.any() else 1.0
+        shell[tuple(idx.T)] = sh[k]; own_core = np.zeros(sh.shape, bool); own_core[k] = ~sh[k]; f = G.infill_fill(g, own_core)
         out[i] = dict(infill=round(f, 3), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
         log(f"  {names[i]}, built along {b}, G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {out[i]['mass_g']:.2f} g")
     return shell, out, ts
@@ -209,11 +226,12 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         log("not slicing (" + ("needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
         solid, lo, pr = est; sliced = None; tb = time.time(); ts = 0.0
-        if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
-        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}")); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True)
+        if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False, shift)   # the mesh must sit as it was sliced (z up)
+        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}")); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True, shift)
         if sliced:
-            solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
-            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
+            solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; asked = float(pr["infill"]); pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
+            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, infill fill {f:.2f} measured ({asked:.2f} asked), {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
+            if "gcode" not in case and abs(f - asked) > 0.1: log(f"  WARNING: the G-code's infill is {f:.2f} full where the case asked for {asked:.2f}; the model uses the measured figure")
         parts = [dict(build=AX[q.get("build_axis", b)], mat=material(q.get("material", mat)), pr=print_settings(q["print"], pr) if "print" in q else pr) for q in own] or None
         psl = None
         if want and own:                                                     # an assembly: each printed part sliced on its own
@@ -320,11 +338,14 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             res["modal"] = dict(frequencies_Hz=[round(float(f), 2) for f in hz], motion_share_xyz=[[round(float(v), 2) for v in k / k.sum()] for k in ke], mass_kg=round(float(modal[0][::3].sum() * 1e3), 4))
         # for the next design step: where it is working hardest, and how much plastic is doing almost nothing
         work = np.where(ok, np.maximum(r["fi_in"], r["fi_il"]), 0.0); res["hot_spots"] = []; left = work.copy(); top = float(work.max()) or 1.0
+        ew, res["weakest_spot_N"], loc, res["first_failure_at"] = spots(M, r, ok, P, h); res["weakest_spot_at_mm"] = [round(float(v), 1) for v in M.ec[ew]]
         for _ in range(5):
             e = int(np.argmax(left))
             if left[e] < 0.5 * top: break
-            res["hot_spots"].append(dict(at_mm=[round(float(v), 1) for v in M.ec[e]], part=names[int(M.ebody[e])], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer", share_of_peak=round(float(left[e] / top), 2)))
-            left[np.linalg.norm(M.ec - M.ec[e], axis=1) < max(5.0, 4 * h)] = 0
+            around = np.linalg.norm(M.ec - M.ec[e], axis=1) < max(5.0, 4 * h)
+            res["hot_spots"].append(dict(at_mm=[round(float(v), 1) for v in M.ec[e]], part=names[int(M.ebody[e])], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer", share_of_peak=round(float(left[e] / top), 2),
+                                         spot_N=round(P / max(float(loc[around].max()), 1e-12), 1), sets_headline=any(np.linalg.norm(np.array(q["at_mm"]) - M.ec[e]) < max(5.0, 4 * h) for q in res["first_failure_at"])))
+            left[around] = 0
         shell_ok = ok; idle = shell_ok & (work < 0.1 * np.percentile(work[shell_ok], 99.8)) if shell_ok.any() else shell_ok
         res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
         p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)
