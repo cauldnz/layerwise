@@ -30,6 +30,21 @@ def as_sliced(g, shell_at=0.5):
     cell = g["h"] ** 3; dense = (g["wall"] + g["skin"]) / cell; fill = np.clip((g["wall"] + g["skin"] + g["infill"]) / cell, 0, 1)
     return fill > 0.02, dense >= shell_at, fill
 
+MAX_SHARE = 1.5   # a cell may stand for up to half a cell more wall than it holds: the plastic moved in from outside the grid's part
+
+def onto(v, solid):
+    """Per-cell plastic `v` with what lies in cells outside `solid` moved into a solid neighbour (the face neighbours, in
+    turn; anything two or more cells out stays put and is lost). The grid's part is the mesh voxelised at cell centres, so
+    a face that a cell border runs close to keeps or drops a whole row of cells as the grid moves; the wall plastic in a
+    dropped row went with it, and that was most of the grid noise on sliced runs (issue 93)."""
+    left = np.where(solid, 0.0, v); v = np.where(solid, v, 0.0)
+    for a in range(3):
+        for st in (1, -1):
+            nb = np.roll(solid, -st, a); mv = left * nb                       # the neighbour at +st along a is part
+            edge = [slice(None)] * 3; edge[a] = -1 if st == 1 else 0; mv[tuple(edge)] = 0  # no wrapping round the grid
+            v += np.roll(mv, st, a); left = left - mv
+    return v
+
 def infill_fill(g, core):
     """The sparse infill's own fill: infill plastic over cell volume, in core cells that hold no wall or skin. Cells that
     straddle the inner wall are left out; counting them made the figure grow with the grid size (issue 82)."""

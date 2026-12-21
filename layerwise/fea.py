@@ -87,6 +87,8 @@ def core_path():
 PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
 
 
+LEVELS = 8                     # wall-share steps for a sliced cell's stiffness (issue 93)
+CHECK_AT = 0.25                # a sliced cell at least this much wall is checked for failure: over eight cases it moved least with the grid (issue 93)
 BINS = 8                       # bead directions a cell can take: 22.5 degrees apart
 VOIGT = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0))
 
@@ -163,7 +165,7 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 class Model:
     """parts: one dict per part label, any of build (axis 0..2), mat, pr; what is missing comes from build, mat, pr.
     bead: per cell, the bead direction bin (0..BINS-1, angle = bin x 180/BINS degrees as the slicer sees it) or -1."""
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None):
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None, dense=None, check_at=CHECK_AT):
         t0 = time.time(); self.h, self.lo, self.log = h, np.asarray(lo, float), log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
         self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat), log), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
@@ -183,15 +185,25 @@ class Model:
         used, inv = np.unique(en, return_inverse=True); self.en = inv.reshape(ne, 8); nn = len(used); self.nn = nn; self.node_body = used // NG; self.used = used; used = used % NG
         ii = used // ((n[1] + 1) * (n[2] + 1)); jj = (used // (n[2] + 1)) % (n[1] + 1); kk = used % (n[2] + 1)
         self.X = self.lo + h * np.stack([ii, jj, kk], 1)
-        # one class per (part, shell or infill, bead direction): its own stiffness, element matrix and axes
-        isshell = self.shell[ei, ej, ek]; ebin = np.where(isshell, bead[ei, ej, ek], -1) if bead is not None else np.full(ne, -1)
-        keys, self.ecls = np.unique(np.stack([self.ebody, isshell, ebin], 1), axis=0, return_inverse=True); self.ecls = self.ecls.ravel(); self.classes = []
+        # one class per (part, wall share, bead direction): its own stiffness, element matrix and axes. Without `dense` a cell is
+        # shell or infill. With it (sliced: the share of the cell that is wall or skin plastic) the cell's stiffness is that share
+        # of solid plus the rest as infill, in LEVELS steps: a yes/no cut at half moved whole rows of cells across it when the
+        # grid moved a part of a cell, and first failure with them (issue 93).
+        isshell = self.shell[ei, ej, ek]; lv = LEVELS if dense is not None else 1
+        lvl = np.rint(np.clip(dense[ei, ej, ek], 0, 1) * lv).astype(int) if dense is not None else isshell.astype(int)
+        ebin = np.where(lvl > 0, bead[ei, ej, ek], -1) if bead is not None else np.full(ne, -1)
+        while True:
+            keys, self.ecls = np.unique(np.stack([self.ebody, lvl, ebin], 1), axis=0, return_inverse=True)
+            if len(keys) <= 255 or lv == 1: break
+            lvl = np.rint(lvl / lv * (lv // 2)).astype(int); lv //= 2               # too many classes for the core: coarser steps
         if len(keys) > 255: raise ValueError(f"{len(keys)} material classes; the solver takes 255")
-        for part, sh, k in keys:
-            q = self.parts[part]; ang = None if k < 0 else k * math.pi / BINS; sc = 1.0 if sh else q["pr"]["infill_E"]
-            self.classes.append(dict(part=int(part), shell=bool(sh), angle=ang, scale=sc, R=frame(q["b"], ang or 0.0), D=sc * D_matrix(q["mat"], q["b"], ang)))
+        self.ecls = self.ecls.ravel(); self.classes = []
+        for part, l, k in keys:
+            q = self.parts[part]; ang = None if k < 0 else k * math.pi / BINS; w = l / lv; sc = w + (1 - w) * q["pr"]["infill_E"]
+            self.classes.append(dict(part=int(part), shell=bool(w >= check_at), wall=w, angle=ang, scale=sc, R=frame(q["b"], ang or 0.0), D=sc * D_matrix(q["mat"], q["b"], ang)))
         self.Dc = np.stack([c["D"] for c in self.classes]); self.Kc = np.stack([Ke(D, h) for D in self.Dc]); self._K = None
-        self.scale = np.array([c["scale"] for c in self.classes])[self.ecls]; self.aligned = ebin >= 0; self.isshell = self.scale == 1.0      # full infill counts as shell
+        self.scale = np.array([c["scale"] for c in self.classes])[self.ecls]; self.aligned = ebin >= 0
+        self.isshell = np.array([c["shell"] for c in self.classes])[self.ecls] | (self.scale == 1.0)   # checked for failure; full infill counts as shell
         dofs = (3 * self.en[:, :, None] + np.arange(3)).reshape(ne, 24); self.dofs = dofs
         self.surf = np.bincount(self.en.ravel(), minlength=nn) < 8
         self.ec = self.lo + h * (np.stack([ei, ej, ek], 1) + 0.5)
@@ -338,7 +350,8 @@ class Model:
         the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2).
         An isotropic part: largest principal tension / its strength, reported as fi_in; 0 if it gave no strength."""
         B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], eps)
-        T = sig[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3); R = np.stack([c["R"] for c in self.classes])[self.ecls]
+        sw = np.where(self.isshell[:, None], sig / self.scale[:, None], sig)      # a part-wall cell: its wall plastic takes the cell's strain at full stiffness
+        T = sw[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3); R = np.stack([c["R"] for c in self.classes])[self.ecls]
         L = np.einsum("eji,ejk,ekl->eil", R, T, R); sa, sb, sab, sn = L[:, 0, 0], L[:, 1, 1], L[:, 0, 1], L[:, 2, 2]; tau = np.hypot(L[:, 0, 2], L[:, 1, 2])
         s1 = (sa + sb) / 2 + np.hypot((sa - sb) / 2, sab); s2 = (sa + sb) / 2 - np.hypot((sa - sb) / 2, sab)
         ms = mats or [q["mat"] for q in self.parts]; get = lambda k, alt=None: np.array([m.get(k, m[alt]) if alt else m[k] for m in ms])[self.ebody]
