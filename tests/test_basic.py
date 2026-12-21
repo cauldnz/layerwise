@@ -801,3 +801,14 @@ def test_material_errors_name_case_file_keys(tmp_path, mat, says):
     from layerwise import case as C
     with pytest.raises(ValueError, match=says) as e: C.run(_box_case(tmp_path, material=mat), str(tmp_path), log=lambda *x: None)
     assert "materials.material" not in str(e.value) and "anchor=" not in str(e.value) and "level=" not in str(e.value)
+
+def test_inspect_finds_the_slot_and_the_bend():
+    """Issue 76: the coordinates the two hook load cases ask for come from inspect, not from sectioning the mesh by hand."""
+    import os, trimesh
+    from layerwise.profile import profile
+    ex = os.path.join(os.path.dirname(__file__), "..", "examples")
+    s = profile(trimesh.load(os.path.join(ex, "shower_hook", "shower_hook.stl")))["slots"][0]                 # the case file's own figures: panel [3.5, 14.1], seat 53.0
+    assert s["across"] == "x" and s["faces"] == pytest.approx([3.5, 14.1], abs=0.05) and s["seat"] == pytest.approx(53.0, abs=0.05) and s["opens"] == "-y"
+    b = profile(trimesh.load(os.path.join(ex, "bungee_hook", "bungee_hook.stl")))["bends"][0]
+    assert b["axis"] == "z" and b["center"] == pytest.approx([10.1, 60.9], abs=0.1) and b["radius"] == pytest.approx(11.69, abs=0.1) and b["opens"] == "-y"
+    box = trimesh.creation.box((20, 10, 5)); assert profile(box)["slots"] == [] and profile(box)["bends"] == []

@@ -29,7 +29,7 @@ the run and says so.
 2. **Inspect the mesh:** `layerwise inspect part.stl` (or `.3mf`). It prints the bounds, the round holes on each outer
    face with centre and diameter, a suggested grid size, and saves three labelled views in the folder you run it from
    (`--out DIR` to put them elsewhere). For a 3MF it also lists the objects and the slicer settings in the file. A 3MF
-   with several objects stops with the list: pick one with `--object`, by index or name. Use these coordinates for the selectors; do not guess them.
+   with several objects stops with the list: pick one with `--object`, by index or name. Use these coordinates for the selectors; do not guess them. `profile` in the same report lists the part's slots (two faces, the closed end, which way it opens) and inside bends (centre, radius), which are what `over_edge_hook` and `j_hook` ask for.
 3. **Write a case file** next to the mesh (schema below). If the part fits a named load case, use it and check it
    with `layerwise expand`.
 4. **Check the setup before solving:** `layerwise run case.json --dry-run`. In a few seconds it writes
