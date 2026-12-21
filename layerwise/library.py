@@ -4,9 +4,23 @@ bounds and the screw holes `layerwise inspect` finds. `layerwise expand case.jso
 Words used in the parameters: a face is "x max", "z min", ... (a side of the part's bounding box); a direction is
 "-z", "+x", ...; an axis is "x", "y" or "z". Distances are in mm. `force` is the total load in newtons (default 100).
 docs/load-cases.md says what each case stands for and why these ten were chosen."""
-import math, os, numpy as np, trimesh
+import difflib, json, math, os, numpy as np, trimesh
 
 AX = {"x": 0, "y": 1, "z": 2}
+
+TAKES = {"direction": ("+x", "-x", "+y", "-y", "+z", "-z"), "axis": ("x", "y", "z"), "face": ("x min", "x max", "y min", "y max", "z min", "z max")}
+# load case parameters that are one of those words, and the keys of the ones that are a dict
+WORDS = {"down": "direction", "pull": "direction", "push": "direction", "across": "axis", "opens": "axis", "pivot": "axis", "pin": "axis", "axis": "axis", "span": "axis",
+         "wall": "face", "base": "face", "mouth": "face", "floor": "face", "held": "face"}
+NESTED = {"bar": ("axis", "center", "radius")}
+
+def word(v, kind, where):
+    """v as the code reads it: lower case, a bare axis given for a direction taken as plus. kind is a name in TAKES or the
+    tuple of words allowed. Anything else stops the run, saying which field, what it got and what it takes."""
+    allowed = TAKES.get(kind, kind) if isinstance(kind, str) else kind; s = " ".join(v.lower().split()) if isinstance(v, str) else v
+    if kind == "direction" and s in TAKES["axis"]: s = "+" + s
+    if not isinstance(s, str) or s not in allowed: raise ValueError(f"{where}: got {json.dumps(v)}, takes one of {', '.join(allowed)}")
+    return s
 
 def face(s): a, side = s.split(); return AX[a], side
 def vec(d, f): v = [0.0, 0.0, 0.0]; v[AX[d[-1]]] = -f if d[0] == "-" else f; return v
@@ -158,6 +172,13 @@ def expand(case, base="."):
     if kind not in CASES: raise ValueError(f"unknown load_case type {kind!r}; choose from {sorted(CASES)}")
     fn, need, opt = CASES[kind]; keys = set(lc) - {"type", "force"}
     if set(need) - keys or keys - set(need) - set(opt): raise ValueError(f"load_case {kind}: needs {need}, optional {opt + ['force']}; got {sorted(keys)}")
+    lc = {k: word(v, WORDS[k], f"load_case {kind}, {k}") if k in WORDS else v for k, v in lc.items()}
+    for k, known in NESTED.items():
+        if isinstance(lc.get(k), dict):
+            for q in lc[k]:
+                if q not in known: near = difflib.get_close_matches(q, known, 1); raise ValueError(f"unknown key {q!r} in load_case {kind}, {k}" + (f": did you mean {near[0]!r}?" if near else "") + f" Known keys: {list(known)}.")
+            if set(known) - set(lc[k]): raise ValueError(f"load_case {kind}, {k}: needs {list(known)}; got {sorted(lc[k])}")
+            lc[k] = {q: word(v, WORDS[q], f"load_case {kind}, {k}, {q}") if q in WORDS else v for q, v in lc[k].items()}
     sup, loads = fn(Part(case, base), lc, float(lc.get("force", 100.0))); out = {k: v for k, v in case.items() if k != "load_case"}
     out["supports"] = sup + case.get("supports", []); out["loads"] = loads + case.get("loads", [])
     if kind == "foot": out.setdefault("buckling", True)

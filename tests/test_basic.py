@@ -140,6 +140,16 @@ def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     _fake_slicer(tmp_path, monkeypatch, "exit 3")
     with pytest.raises(RuntimeError, match="slicer failed"): go("y", pr)
 
+def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
+    """Issue #75: a cache inside each results folder sliced the same part again for every --out."""
+    import trimesh
+    from layerwise import slicer
+    calls = _fake_slicer(tmp_path, monkeypatch); box = trimesh.creation.box([10, 20, 30]); said = []; monkeypatch.delenv("LAYERWISE_CACHE", raising=False); monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    p = slicer.gcode(box, "z", dict(fea.PRINT), log=said.append); assert p.startswith(str(tmp_path / "xdg" / "layerwise") + os.sep) and slicer.gcode(box, "z", dict(fea.PRINT), log=said.append) == p
+    assert said[0].startswith("slicing") and said[1].startswith("G-code from cache") and len(calls.read_text().split()) == 1
+    monkeypatch.delenv("XDG_CACHE_HOME"); monkeypatch.setenv("HOME", str(tmp_path)); assert slicer.cache_dir() == str(tmp_path / ".cache" / "layerwise")
+    monkeypatch.setenv("LAYERWISE_CACHE", str(tmp_path / "mine")); assert slicer.gcode(box, "z", dict(fea.PRINT)).startswith(str(tmp_path / "mine") + os.sep)
+
 def test_no_slicer_falls_back_to_the_estimate(monkeypatch):
     from layerwise import case as C
     here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y")
@@ -370,6 +380,69 @@ def test_unknown_case_key_stops_the_run(tmp_path, key, hint):
     c = _box_case(tmp_path); c["supports"][0]["where"]["plane"]["axs"] = "x"
     with pytest.raises(ValueError, match="did you mean 'axis'"): C.run(c, str(tmp_path), log=lambda *a: None)
 
+TWO = dict(mesh=None, parts=[dict(name="hook", mesh="box.stl"), dict(name="glass", mesh="box.stl")])
+HOOK = dict(supports=None, loads=None)
+@pytest.mark.parametrize("over, says", [                                       # issue #69, one per row of its table: a wrong value names the field, what it got and what it takes
+    (dict(build_axis="Z"), None),
+    (dict(HOOK, load_case=dict(type="j_hook", bar=dict(axis="z", center=[10, 5], radius=3), pull="y-")), 'load_case j_hook, pull: got "y-", takes one of \\+x, -x'),
+    (dict(HOOK, load_case=dict(type="j_hook", bar=dict(axis="z", centre=[10, 5], radius=3), pull="-y")), "unknown key 'centre' in load_case j_hook, bar: did you mean 'center'"),
+    (dict(loads=[dict(force=[0, -150], where=dict(plane=dict(axis="x", at="max")))]), "load 1, force: got \\[0, -150\\], takes three numbers"),
+    (dict(h=0), "h: got 0, takes a grid size in mm above zero"),
+    (dict(keep=dict(box=dict(min=[8, -1, -1], max=[12, 11, 11]))), None),
+    (dict(TWO, keep=[dict(part="hok")]), "keep 1: no part called 'hok'. The parts are: 'hook', 'glass'")])
+def test_a_wrong_value_in_a_case_is_named(tmp_path, over, says):
+    from layerwise import case as C
+    c = {k: v for k, v in _box_case(tmp_path, **over).items() if v is not None}
+    if says:
+        with pytest.raises(ValueError, match=says): C.run(c, str(tmp_path), log=lambda *a: None)
+    else: r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; assert r["build_axis"] == "z" and ("keep" not in c or r["groups"][-1]["kind"] == "keep")
+
+def test_a_mistake_is_one_plain_line_and_exit_code_1(tmp_path, capsys):
+    """Issue #70: the message used to arrive under 10 to 20 lines of traceback."""
+    from layerwise import cli
+    f = tmp_path / "case.json"; f.write_text(json.dumps(_box_case(tmp_path, bucking=True))); assert cli.main(["run", str(f), "--quiet"]) == 1
+    err = capsys.readouterr().err; assert err.startswith("layerwise: unknown key 'bucking'") and "Traceback" not in err and len(err.splitlines()) == 1
+    with pytest.raises(ValueError, match="bucking"): cli.main(["run", str(f), "--quiet", "--debug"])
+    f.write_text(json.dumps(_box_case(tmp_path, mesh="moved/box.stl"))); assert cli.main(["run", str(f), "--dry-run"]) == 1
+    assert capsys.readouterr().err == f"layerwise: mesh not found: {tmp_path}/moved/box.stl (paths are relative to the case file)\n"
+    assert cli.main(["inspect", str(tmp_path / "nope.stl")]) == 1 and capsys.readouterr().err.startswith("layerwise: mesh not found")
+    assert cli.main(["compare", str(f), str(f)]) == 1 and "mesh not found" in capsys.readouterr().err         # a case that cannot run stops compare too
+
+def test_expand_writes_out_every_load_case(tmp_path, capsys):
+    """Issue #66: with load_cases, expand printed the case back unchanged, and the file each run reads kept its load_case."""
+    from layerwise import cli
+    c = dict(_block(tmp_path), keep=[dict(box=dict(min=[0, 0, 0], max=[5, 30, 20]))], load_cases=[dict(name="pull", load_case=dict(type="tension_link", force=40)), dict(name="stand", load_case=dict(type="foot", floor="y min"), h=3.0)])
+    f = tmp_path / "case.json"; f.write_text(json.dumps(c)); assert cli.main(["expand", str(f)]) == 0; ex = json.loads(capsys.readouterr().out); pull, stand = ex["load_cases"]
+    assert ex["mesh"] == "block.stl" and "supports" not in ex and [q["name"] for q in ex["load_cases"]] == ["pull", "stand"] and not any("load_case" in q for q in ex["load_cases"])
+    assert pull["supports"][0]["name"] == "held end" and pull["loads"][0]["force"] == [40.0, 0.0, 0.0] and "h" not in pull and stand["h"] == 3.0 and stand["buckling"] is True and stand["supports"][0]["name"] == "floor"
+    assert cli.main(["run", str(f), "--dry-run", "--quiet", "--out", str(tmp_path / "o")]) == 0; one = json.load(open(tmp_path / "o" / "pull" / "case.json"))
+    assert one["supports"] == pull["supports"] and one["loads"] == pull["loads"] and "load_case" not in one and one["keep"] == c["keep"]
+
+def test_grid_reruns_say_so_and_print_what_moved(tmp_path, capsys):
+    """Issue #72: the second solve was silent, its time uncounted, and what it measured only in results.json."""
+    from layerwise import cli
+    f = tmp_path / "case.json"; f.write_text(json.dumps(_box_case(tmp_path))); assert cli.main(["run", str(f), "--grid-shift", "--grid-spread"]) == 0; said = capsys.readouterr().out.splitlines()
+    r = json.load(open(tmp_path / "results" / "results.json"))[0]; at = lambda t: next(i for i, l in enumerate(said) if t in l)
+    assert at("running again with the grid moved a quarter cell") < at("build z took") + 99 and at("running again on a grid 1.25 times coarser") < at("with both solves") < at("build z: ")
+    assert said[at("  grid shift, build z: mass")].count("%") == 5 and "first failure" in said[at("  grid shift")] and said[at("  grid spread (h 2 and 2.5 mm), build z: mass")].count("%") == 5
+    assert "h_mm" not in r["grid_shift"] and r["total_s"] >= r["solve_s"] >= 0 and r["slice_s"] == 0 and "seconds" not in r                       # issue #83: slicing, the solver alone, and everything
+
+def test_summary_line_parts():
+    """Issue #79: the several-load-case line is built from these, so it says sliced, NEEDS SUPPORTS and the print time as a single case does."""
+    from layerwise import cli
+    r = dict(build_axis="x", gcode={}, needs_supports=True, needs_supports_from="slicer", support_mass_g=4.34, mass_g=10.04, print_time_min=112.2, excluded_peak=dict(warning="w"), grid_shift=dict(mass_g=0.009, sag_mm=0.156))
+    assert cli.headline(r) == "build x (sliced) (NEEDS SUPPORTS: 4.34 g of them): 10.04 g" and cli.tail(r) == ", prints in 112 min\n  WARNING: w\n  grid shift, build x: mass 0.9%, sag 16%"
+    assert cli.headline(dict(build_axis="z", needs_supports=True, needs_supports_from="grid", overhang_area_mm2=120.0, mass_g=3.0)) == "build z (NEEDS SUPPORTS: 120 mm2 of overhang): 3.0 g" and cli.tail({}) == ""
+
+def test_a_warning_prints_once_under_the_summary(tmp_path, capsys, monkeypatch):
+    """Issue #79: one case printed its warning in the log and again after the summary; several cases only in the log."""
+    from layerwise import cli, case as C
+    real = C.run; monkeypatch.setattr(C, "run", lambda *a, **k: [dict(r, excluded_peak=dict(warning="look here")) for r in real(*a, **k)])
+    c = _box_case(tmp_path); f = tmp_path / "case.json"; f.write_text(json.dumps(c)); assert cli.main(["run", str(f)]) == 0; said = capsys.readouterr().out.splitlines()
+    assert said.count("  WARNING: look here") == 1 and said[said.index("  WARNING: look here") - 1].startswith("build z: ")
+    c["load_cases"] = [dict(name="a", loads=c["loads"]), dict(name="b", loads=[dict(c["loads"][0], force=[0, 0, -30])])]; f.write_text(json.dumps(c)); assert cli.main(["run", str(f)]) == 0; said = capsys.readouterr().out.splitlines()
+    assert said.count("  WARNING: look here") == 3 and said[-2] == "  WARNING: look here" and said[-3].startswith("build z: ") and ", governs " in said[-3]      # under each case as it runs, and under the summary for the one that governs
+
 def test_results_carry_sag_and_the_headline_numbers(tmp_path):
     from layerwise import case as C
     r = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]
@@ -581,7 +654,7 @@ def test_walls_thinner_than_a_cell_are_flagged(tmp_path):
     a = C.run(c, str(tmp_path), log=lambda *x: said.append(" ".join(map(str, x))))[0]; c["print"]["walls"] = 3; b = C.run(c, str(tmp_path), log=lambda *x: None)[0]
     assert "walls" in a["unresolved_print_settings"] and any("thinner than one 1.5 mm cell" in s for s in said) and a["mass_g"] == b["mass_g"]     # issue #20: 2 and 3 walls give the same grid
     for q in (a, b): q.pop("_fields")
-    assert "cannot show that change" in X.compare([a], [b]) and a["solve_s"] >= 0
+    assert "cannot show that change" in X.compare([a], [b])
 
 # ---- hooks
 
@@ -648,9 +721,11 @@ def test_several_load_cases_in_one_run(tmp_path, capsys):
     one = json.load(open(out / "mid_arm" / "results.json"))[0]; far = lambda q: q["box_mm"][1][0] > 60
     assert any(far(q) for q in one["sensitivity"]["remove"]) and not any(far(q) for q in r["sensitivity"]["remove"])       # the tip is spare for the mid-arm load, but not once the tip load is counted
     L = r["load_cases"]; assert set(L) == {"mid arm", "tip"} and r["governing_load_case"] == min(L, key=lambda k: L[k]["load_factor"]) and r["first_failure_N"] == L[r["governing_load_case"]]["first_failure_N"]
-    assert L["tip"]["load_factor"] == pytest.approx(L["tip"]["first_failure_N"] / 20, rel=1e-3) and "Governs:" in said and (out / "tip" / "setup.png").exists() and (out / "tip" / "map_build_z.png").exists()
+    assert L["tip"]["load_factor"] == pytest.approx(L["tip"]["first_failure_N"] / 20, rel=1e-3) and (out / "tip" / "setup.png").exists() and (out / "tip" / "map_build_z.png").exists()
+    g = r["governing_load_case"]; o = next(k for k in L if k != g); line = next(l for l in said.splitlines() if l.startswith("build z "))
+    assert f", governs {g}: first failure {r['first_failure_N']} N ({r['strength']['p25']['first_failure_N']}-" in line and f"(x{L[g]['load_factor']:.2f}), {r['governs']}; {o} x{L[o]['load_factor']:.2f}" in line   # issue #79
     c["load_cases"][0]["lods"] = 1; (tmp_path / "case.json").write_text(json.dumps(c))
-    with pytest.raises(ValueError, match="unknown key 'lods'"): cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"])
+    assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(out), "--quiet"]) == 1 and "unknown key 'lods'" in capsys.readouterr().err
 
 def test_3d_view_page_holds_every_element(tmp_path):
     """A run writes view_build_<axis>.html beside its maps: one file, no outside scripts, every solved element in it."""

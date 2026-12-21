@@ -43,7 +43,9 @@ the run and says so.
    A push-only support or contact repeats the solve, often many times: go by how long the first orientation took. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
    orientation. `--out DIR` sends the results elsewhere: use it to keep variants side by side, since a second run
-   into the same folder overwrites the first. A key the case schema does not know stops the run.
+   into the same folder overwrites the first. A key the case schema does not know stops the run, and so does a
+   value it cannot use or a mesh that is not there: one line on stderr starting `layerwise:`, saying which field, what
+   it got and what it takes, and exit code 1. `--debug` adds the Python traceback.
 6. **Look at the map** before quoting a number. The run also writes `view_build_<axis>.html` beside each map: the same
    result in 3D, one file that opens in any browser with nothing to install. Drag to turn it, pinch or scroll to zoom,
    and use the cut slider to slice it open along x, y or z and see the stress inside. Give this file to the user when
@@ -66,7 +68,8 @@ screw holes. Put this in the case file in place of `supports` and `loads`:
 ```
 
 **Always run `layerwise expand case.json` and read the result**: it prints the case with the supports and loads written
-out, which is exactly what will run. Faces are sides of the bounding box (`"x max"`), directions are signed axes
+out, which is exactly what will run. With `load_cases` it writes out every entry, each with its own supports and
+loads, and the `case.json` a run leaves in each load case's folder holds the same. Faces are sides of the bounding box (`"x max"`), directions are signed axes
 (`"-z"`), distances are mm from the face named. `force` defaults to 100 N. Supports or loads also listed in the case
 are kept and added.
 
@@ -160,7 +163,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   run into its own folder under the results, with its own `setup.png` and maps. The top `results.json` then gives,
   per build orientation, every case's first failure and `load_factor` (first failure over the load that case was
   given), names the `governing_load_case` (the lowest factor) and carries its numbers as the headline, so `compare`
-  judges on it. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
+  judges on it. The summary line is the governing case's, then every other case's factor. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
   spare it. Give each case the load it really sees, since the factors are compared.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
   sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
@@ -189,8 +192,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   none it logs `not slicing` and uses the estimate. Sliced without skirt or brim, and with the slicer free to add
   supports where its own overhang check wants them: the part is still simulated on its own, and what the slicer added
   is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`;
-  `{"enable_support": "0"}` turns supports off. G-code is kept in `cache` inside the results
-  folder (or `$LAYERWISE_CACHE`), so a repeat run does not slice again. Needs the Rust core. With `parts`, each
+  `{"enable_support": "0"}` turns supports off. G-code is kept in `~/.cache/layerwise` (`$XDG_CACHE_HOME/layerwise`
+  if that is set, or `$LAYERWISE_CACHE`), under a key made from the mesh as it lies on the bed and the settings. So a
+  repeat run, another load on the same part or a second `--out` folder does not slice again: the log says `slicing`
+  or `G-code from cache` for each orientation. Needs the Rust core. With `parts`, each
   printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and
   parts that are not printed are left alone.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
@@ -216,7 +221,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
 - `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). Without
   `slice`, a change to one of these may not show; `compare` warns when two runs differ in one.
-- `solve_s`: how long this orientation took.
+- `slice_s`, `solve_s`, `total_s`: seconds this orientation spent in the slicer (0 when the G-code came from the
+  cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
+  sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
+  the cases.
 - `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
 - `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
   with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.
@@ -247,7 +255,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   `unstable`, not as advice. The place is firm; the box edges and the energy share still depend on the blocks. Plastic in
   neither list is doing average work: adding there costs mass for little, cutting there costs strength.
 - `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
-  grid moved a quarter of a cell and records how far each number moved, as a fraction. This is the noise that matters
+  grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
+  under each orientation's summary line, as percentages). This is the noise that matters
   when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
   of a design. A part with flat faces lined up with the grid barely moves (the L-bracket: 0.1% on mass, up to 2% on
   first failure); curved parts move more (2 to 6% on mass, up to 3% on first failure, 4 to 11% on sag). Not for

@@ -4,7 +4,7 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 (fixed regions, springs, push-only planes such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
-import difflib, json, os, time, numpy as np, scipy.sparse as sp
+import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
@@ -37,6 +37,40 @@ def check_keys(case):
         for i, q in enumerate(case.get(kind + "s", [])): chk(q, kind, f"{kind} {i + 1}"); sel(q.get("where", {}), f"{kind} {i + 1}, where")
     for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
+
+def tidy(case, base="."):
+    """The case as the run reads it, checked: known keys, then values. Axes and directions are taken in any letter case, one
+    `keep` selector without its list is wrapped, and a value the run could not use stops it here, named, not deep in the solve."""
+    case = copy.deepcopy(case); W = library.word; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case.get("parts", []))] or ["part"]
+    if isinstance(case.get("keep"), dict): case["keep"] = [case["keep"]]
+    check_keys(case)
+    def three(v, where, takes, free=False):
+        if not (isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) or free and x is None for x in v)): raise ValueError(f"{where}: got {json.dumps(v)}, takes {takes}")
+    def sel(s, where):
+        if not isinstance(s, dict): raise ValueError(f"{where}: got {json.dumps(s)}, takes a selector such as {{\"plane\": {{\"axis\": \"x\", \"at\": \"max\"}}}}")
+        if "part" in s and s["part"] not in names: raise ValueError(f"{where}: no part called {s['part']!r}. The parts are: {', '.join(map(repr, names))}")
+        for k in ("facing", "outermost"):
+            if k in s: s[k] = W(s[k], "direction", f"{where}, {k}")
+        for k in ("plane", "cylinder"):
+            if isinstance(s.get(k), dict) and "axis" in s[k]: s[k]["axis"] = W(s[k]["axis"], "axis", f"{where}, {k}, axis")
+        for q in s.get("all", []): sel(q, where)
+    if "build_axis" in case: case["build_axis"] = W(case["build_axis"], ("x", "y", "z", "all", "as_sliced"), "build_axis")
+    if "view" in case: case["view"] = W(case["view"], ("x", "y", "z", "all"), "view")
+    if "h" in case and not (isinstance(case["h"], (int, float)) and not isinstance(case["h"], bool) and case["h"] > 0): raise ValueError(f"h: got {json.dumps(case['h'])}, takes a grid size in mm above zero")
+    for i, q in enumerate(case.get("parts", [])):
+        if "build_axis" in q: q["build_axis"] = W(q["build_axis"], "axis", f"part {i + 1}, build_axis")
+    for q in [case] + case.get("parts", []):
+        if "mesh" in q and not os.path.isfile(os.path.join(base, q["mesh"])): raise ValueError(f"mesh not found: {os.path.join(base, q['mesh'])} (paths are relative to the case file)")
+    for i, q in enumerate(case.get("supports", [])):
+        if "pushes" in q: q["pushes"] = W(q["pushes"], "direction", f"support {i + 1}, pushes")
+        sel(q.get("where", {}), f"support {i + 1}, where")
+    for i, q in enumerate(case.get("loads", [])):
+        if "force" in q: three(q["force"], f"load {i + 1}, force", "three numbers [x, y, z] in newtons")
+        if "displacement" in q: three(q["displacement"], f"load {i + 1}, displacement", "three values [x, y, z] in mm, null for a direction left free", True)
+        sel(q.get("where", {}), f"load {i + 1}, where")
+    for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
+    for i, q in enumerate((case.get("modal") or {}).get("masses", [])): sel(q.get("where", {}), f"modal mass {i + 1}, where")
+    return case
 
 def restrained(M, fixed, spring, contact, F, names):
     """Before solving: every connected piece that carries load needs something that can hold it along the load. Returns
@@ -119,20 +153,20 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
 def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
     """An assembly, sliced: each printed part goes through the slicer on its own, lying on its own bed with its own build
     axis and print settings, and what the slicer made is read back onto the assembly's grid at the part's place.
-    Parts in `skip` (fixtures, solids that are not printed) are left alone. Returns the shell grid and, per part, None or
-    dict(infill, mass_g, gcode)."""
-    shell = np.zeros(labels.shape, bool); out = [None] * len(meshes)
+    Parts in `skip` (fixtures, solids that are not printed) are left alone. Returns the shell grid, per part None or
+    dict(infill, mass_g, gcode), and the seconds the slicer took."""
+    shell = np.zeros(labels.shape, bool); out = [None] * len(meshes); ts = 0.0
     for i, (mesh, q) in enumerate(zip(meshes, parts)):
         idx = np.argwhere(labels == i + 1)
         if i in skip or not len(idx): shell[tuple(idx.T)] = True; continue
-        b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or 0.00124; path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra)
+        b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or 0.00124; t = time.time(); path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra, log=lambda x: log(f"  {names[i]}: {x}")); ts += time.time() - t
         g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
         glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
         k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
         shell[tuple(idx.T)] = sh[k]; core = ~sh[k]; f = float(fill[k][core].mean()) if core.any() else 1.0
         out[i] = dict(infill=round(f, 3), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
         log(f"  {names[i]}, built along {b}, G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {out[i]['mass_g']:.2f} g")
-    return shell, out
+    return shell, out, ts
 
 def placement(M, m, extra):
     """Where a support or load landed, in words an agent can check without the picture: how many nodes, their centre and
@@ -147,7 +181,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     (no slicing, no solve). on_setup(setup) is called at that point in every run, before the solve. shift: move the grid
     origin this fraction of a cell, to measure how much of a result is where the grid happens to fall."""
     if "load_cases" in case: raise ValueError('"load_cases" runs through the command line: layerwise run case.json (it runs each one and puts the results together)')
-    check_keys(case); case = library.expand(case, base); check_keys(case); t0 = time.time(); h = float(case.get("h", 1.0)); names = ["part"]
+    case = tidy(library.expand(tidy(case, base), base), base); h = float(case.get("h", 1.0)); names = ["part"]
     if "parts" in case:                                                      # several meshes, in the positions they are assembled in
         loaded = [load(os.path.join(base, q["mesh"]), q.get("object"), False) for q in case["parts"]]; names = [q.get("name", f"part {i + 1}") for i, q in enumerate(case["parts"])]
         lo = np.min([m.bounds[0] for m, _ in loaded], 0) - shift * h; n = np.maximum(1, np.ceil((np.max([m.bounds[1] for m, _ in loaded], 0) - lo) / h - 1e-9).astype(int))
@@ -168,15 +202,15 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
-    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice"); cache = cache or os.environ.get("LAYERWISE_CACHE") or os.path.join(base, "results", "cache")
+    builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice")
     if dry_run: want = None; builds = builds[:1]
     if "gcode" in case and not dry_run: builds = ["z"]
     elif want and (not fea.core_path() or not slicer.find()):
         log("not slicing (" + ("needs the Rust core" if not fea.core_path() else "no slicer found, set LAYERWISE_SLICER") + "): using the wall and infill estimate"); want = None
     for b in builds:
-        solid, lo, pr = est; sliced = None; tb = time.time()
+        solid, lo, pr = est; sliced = None; tb = time.time(); ts = 0.0
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
-        elif want and not own: sliced = as_sliced(mesh, slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None), h, b, True)
+        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}")); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True)
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
             log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
@@ -184,7 +218,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         psl = None
         if want and own:                                                     # an assembly: each printed part sliced on its own
             idle = [i for i, q in enumerate(own) if q.get("fixture", bool(parts[i]["mat"].get("isotropic"))) or parts[i]["mat"].get("isotropic")]
-            pshell, psl = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names)
+            pshell, psl, ts = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names)
             for q, s in zip(parts, psl):
                 if s: q["pr"] = dict(q["pr"], infill=s["infill"], infill_E=round(min(1.0, 0.5 * s["infill"] + 1.6 * s["infill"] ** 2), 3))
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=pshell if psl else sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
@@ -228,7 +262,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             shown.append(placement(M, m, dict(name=f"keep {i + 1}", kind="keep")))
         md = case.get("modal"); modal = (M.dof_mass([(q["kg"], select(M, q["where"])) for q in md.get("masses", [])]), int(md.get("modes", 3))) if md else None
         if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
-        u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal)
+        tsolve = time.time(); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal); tsolve = time.time() - tsolve
         last = (getattr(M, "core_info", None) or {}).get("passes", [{}])[-1].get("residual", 0.0)
         ps = (getattr(M, "core_info", None) or {}).get("passes", [{}]); moving = len(ps) > 1 and ps[-1]["release"] + ps[-1]["add"] > max(1, ps[-1]["held"] // 50)   # the contact patch never stopped changing
         off = max(abs(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + total[k])) for k in range(3)) if not moved else 0.0                         # supports must carry exactly the load
@@ -307,12 +341,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             if res["excluded_peak"]["utilisation"] > 1.2 and beside["kind"] == "push_only":      # beside a screw or a clamp the peak is the rigid support's own doing; beside a bearing surface it may be real
                 res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
                                                    "If that support or load bears on the part over an area in real life, the weak place may be there and the quoted load too high.")
-                log("  WARNING: " + res["excluded_peak"]["warning"])
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)
         if case.get("buckling"):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
-        res["seconds"] = round(time.time() - t0, 1); res["solve_s"] = round(time.time() - tb, 1); log(f"  build {b} took {res['solve_s']:.0f} s")
+        res["slice_s"] = round(ts, 1); res["solve_s"] = round(tsolve, 1); res["total_s"] = round(time.time() - tb, 1); log(f"  build {b} took {res['total_s']:.0f} s" + (f" ({ts:.0f} s of it slicing)" if ts >= 1 else ""))
         res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
         if sliced: res["gcode"] = sliced["gcode"]
         res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks, setup=setup); out.append(res)
