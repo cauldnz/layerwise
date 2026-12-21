@@ -7,7 +7,10 @@ dashed arrow labelled in mm. Seen flat, marks on the far side of the part are ho
 are filled, so a load on one face is not mistaken for a load through the whole width. An arrow pointing along the
 view shows as a circle with a dot (towards you) or a cross (away). A mark drawn as an outline round another is a
 second group on the same nodes. Each panel is fitted to the part and its arrows; a force's label stands beside the
-part on a thin leader line."""
+part on a thin leader line. A `keep` region is an outline.
+
+The maps also ring and number each hot spot, on the panel for the way it fails, and put a diamond on the weakest
+small place; no label, tag or arrow shaft is drawn over one."""
 import numpy as np, matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib import patheffects
@@ -15,6 +18,7 @@ from matplotlib import patheffects
 COLOURS = ["#00a6d6", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#7f7f7f"]
 BOX = dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85)
 HALO = [patheffects.withStroke(linewidth=2.6, foreground="white")]           # a white edge, so a thin line shows on the grey part and on any colour of the map
+RING = 6.5                                                                  # radius in points of the ring round a hot spot; labels, tags and arrow shafts keep clear of it
 LOAD = "#e6007e"; MARK = dict(fixed="s", push_only="x", spring="D", force="o", displacement="o", keep=".")
 
 def thinnest(bounds):
@@ -61,22 +65,36 @@ def _scale(ax):
     """Points per mm in a panel. Only right once the figure has been laid out (fig.draw_without_rendering())."""
     (x0, _), (x1, _) = ax.transData.transform([(0, 0), (1, 0)]); return abs(x1 - x0) * 72 / ax.figure.dpi
 
-def _place(arrows, ext, lim, s):
+def _clear(p, q, pts):
+    """The shortest distance from the line p to q to any of pts."""
+    if not len(pts): return np.inf
+    pts = np.asarray(pts, float); d = q - p; t = np.clip(((pts - p) @ d) / max(float(d @ d), 1e-12), 0, 1); return float(np.linalg.norm(pts - (p + t[:, None] * d), axis=1).min())
+
+def _place(arrows, ext, lim, s, avoid=()):
     """Settle each arrow's length and where its label goes, at s points per mm, and return the limits with room for the
     labels. A label goes beside, above or below the part, level with the arrow's tail and joined to it by a thin leader
-    line, so it never covers the part; the leader takes the shortest way out that does not run back along the shaft."""
-    lh = 13 / s; gap = 7 / s; lim = list(lim); used = []
+    line, so it never covers the part. An arrow is shortened until its shaft is clear of the places in `avoid` (the hot
+    spots); the leader takes the shortest way out that stays clear of them and does not run back along the shaft."""
+    r = 1.5 * RING / s; lh = 13 / s; gap = 7 / s; lim = list(lim); used = []
     for q in arrows:
-        q["tail"] = q["head"] - q["L"] * q["dir"] if q["dir"] is not None else q["head"]
+        q["tail"] = q["head"]
+        for k in (1.0, 0.7, 0.45, 0.25) if q["dir"] is not None else ():
+            q["tail"] = q["head"] - k * q["L"] * q["dir"]
+            if _clear(q["tail"], q["head"], avoid) > r: break
         if not q["label"]: continue
         at = q["tail"]; w = 1.25 * (0.62 * 8 * len(q["label"]) + 8) / s; cand = []
         for d, e in (((-1, 0), min(at[0], ext[0]) - gap), ((1, 0), max(at[0], ext[1]) + gap), ((0, -1), min(at[1], ext[2]) - gap), ((0, 1), max(at[1], ext[3]) + gap)):
             d = np.array(d); p = np.where(d != 0, e, at).astype(float); box = lambda p: (p[0] + (d[0] - 1) * w / 2, p[0] + (d[0] + 1) * w / 2, p[1] + (d[1] - 1) * lh / 2, p[1] + (d[1] + 1) * lh / 2)
             while any(box(p)[0] < u[1] and u[0] < box(p)[1] and box(p)[2] < u[3] and u[2] < box(p)[3] for u in used): p = p + (d if d[1] else np.array([0, 1])) * lh   # two labels at one place: the later one moves a line out
-            cand.append((q["dir"] is not None and float(d @ q["dir"]) > 0.7, float(np.linalg.norm(p - at)), tuple(d), tuple(p), box(p)))
-        _, far, d, p, box = min(cand); used.append(box); q["text"] = (*p, ("right", "center", "left")[d[0] + 1], ("top", "center", "bottom")[d[1] + 1]); q["leader"] = far > 1.5 * gap
+            cand.append((_clear(at, p, avoid) <= r, q["dir"] is not None and float(d @ q["dir"]) > 0.7, float(np.linalg.norm(p - at)), tuple(d), tuple(p), box(p)))
+        _, _, far, d, p, box = min(cand); used.append(box); q["text"] = (*p, ("right", "center", "left")[d[0] + 1], ("top", "center", "bottom")[d[1] + 1]); q["leader"] = far > 1.5 * gap
         lim = [min(lim[0], box[0]), max(lim[1], box[1]), min(lim[2], box[2] - lh / 2), max(lim[3], box[3] + lh / 2)]
     return lim
+
+def _outline(ax, P, h, colour):
+    """The edge of a region seen flat, as a line. Dots over the whole region hid the colours under it."""
+    lo = P.min(0); ij = np.round((P - lo) / h).astype(int); img = np.zeros(ij.max(0) + 3); img[ij[:, 0] + 1, ij[:, 1] + 1] = 1
+    cs = ax.contour(lo[0] + (np.arange(img.shape[0]) - 1) * h, lo[1] + (np.arange(img.shape[1]) - 1) * h, img.T, levels=[0.5], colors=[colour], linewidths=1.3, zorder=4); cs.set_path_effects(HALO)
 
 def draw_groups(ax, groups, a, bounds, h, s, arrows, outline=None):
     """Draw every group on a flat view looking along axis a from its plus side, at s points per mm, with the arrows as
@@ -84,7 +102,8 @@ def draw_groups(ax, groups, a, bounds, h, s, arrows, outline=None):
     o = [i for i in range(3) if i != a]; mid = 0.5 * (bounds[0][a] + bounds[1][a]); big = float(np.clip(0.85 * h * s, 2.0, 4.5)); mew = max(0.5, big / 4.5); seen = set()
     for q, c in zip(groups, colours(groups)):
         X = q["_at"]; mk = MARK[q["kind"]]; ms = big * (0.8 if mk == "o" else 1.0); edge = dict(markeredgecolor=outline, markeredgewidth=0.4) if outline else {}
-        key = [tuple(v) for v in np.round(2 * X / h).astype(int)]; both = np.array([v in seen for v in key]) & (q["kind"] != "keep"); seen.update(key if q["kind"] != "keep" else ()); near = (X[:, a] >= mid) & ~both; far = (X[:, a] < mid) & ~both
+        if q["kind"] == "keep": _outline(ax, X[:, o], h, c); continue
+        key = [tuple(v) for v in np.round(2 * X / h).astype(int)]; both = np.array([v in seen for v in key]); seen.update(key); near = (X[:, a] >= mid) & ~both; far = (X[:, a] < mid) & ~both
         if mk == "x": ax.plot(X[:, o[0]], X[:, o[1]], mk, color=c, ms=ms, mew=mew, zorder=5)
         else:
             ax.plot(X[far, o[0]], X[far, o[1]], mk, mfc="none", mec=c, ms=ms, mew=0.8 * mew, zorder=5)
@@ -108,7 +127,7 @@ def _silhouette(ax, solid, a, h, colour="#d9d9d9"):
 def _extent(P, o, h): return [P[:, o[0]].min() - h / 2, P[:, o[0]].max() + h / 2, P[:, o[1]].min() - h / 2, P[:, o[1]].max() + h / 2]
 
 def _legend(groups, react=None, scale=1.0):
-    return [Line2D([], [], marker=MARK[q["kind"]], ls="", color=c, ms=7,
+    return [Line2D([], [], **(dict(ls="-", lw=1.3) if q["kind"] == "keep" else dict(marker=MARK[q["kind"]], ls="", ms=7)), color=c,
                    label=_describe(q, float(np.linalg.norm(react[q["name"]])) * scale if react and q["name"] in react and q["kind"] != "force" else None)) for q, c in zip(groups, colours(groups))]
 
 def setup(S, path, title=""):
@@ -149,12 +168,40 @@ def table(S):
     for q in S["groups"]: rows.append((q["name"], _describe(q).split(": ", 1)[1].rsplit(", ", 1)[0], str(q["nodes"]), f"{q['area_mm2']:g}", str(q["centre_mm"]), f"{q['box_mm'][0]} to {q['box_mm'][1]}", ", ".join(q["on_faces"]) or "none"))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]; return "\n".join("  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip() for r in rows)
 
+def spot_text(q):
+    """One hot spot as the keys of the map and the 3D view list it."""
+    return f"hot spot, {q['kind']}" + (f": reaches its limit at {q['spot_N']:g} N" if "spot_N" in q else "") + (", sets first failure" if q.get("sets_headline") else "")
+
+def weak_text(res): return f"weakest small place: reaches its limit at {res['weakest_spot_N']:g} N"
+
+def _rings(ax, spots, weak, s):
+    """Numbered rings on the hot spots (several at one place in this view share a ring) and a diamond on the weakest
+    small place; where that is a hot spot too, the diamond is its ring. Both are open in the middle: the colour under
+    them is the thing being pointed at."""
+    two = dict(mfc="none", ls=""); at = []
+    for n, p in spots:
+        g = next((g for g in at if np.linalg.norm(g[1] - p) < 2 * RING / s), None)
+        if g: g[0].append(n)
+        else: at.append(([n], p))
+    if weak is not None: ax.plot(*weak, "D", ms=2 * RING + 1, mec="black", mew=3.2, zorder=13, **two); ax.plot(*weak, "D", ms=2 * RING + 1, mec="white", mew=1.6, zorder=13, **two)
+    for ns, p in at:
+        same = weak is not None and np.linalg.norm(p - weak) < RING / s
+        if not same: ax.plot(*p, "o", ms=2 * RING, mec="black", mew=3.2, zorder=14, **two); ax.plot(*p, "o", ms=2 * RING, mec="white", mew=1.6, zorder=14, **two)
+        others = [q for _, q in at if q is not p] + ([weak] if weak is not None and not same else []); far = lambda d: min([np.linalg.norm(p + np.array(d) * (RING + 7) / s - q) for q in others] or [np.inf])
+        d = max(((1, 1), (-1, 1), (1, -1), (-1, -1)), key=far)               # the number goes on the corner furthest from the other rings
+        ax.annotate(",".join(str(n) for n in ns), xy=p, xytext=((RING + 1) * d[0], (RING + 1) * d[1]), textcoords="offset points", ha="left" if d[0] > 0 else "right", va="bottom" if d[1] > 0 else "top",
+                    fontsize=7.5, weight="bold", color="black", zorder=15, bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="black", lw=0.5))
+
 def maps(res, path, view=None, scale=1.0, title=""):
-    """The two failure indices, worst value along the view. view: an axis, or None for the part's thinnest one."""
+    """The two failure indices, worst value along the view. view: an axis, or None for the part's thinnest one. Each hot
+    spot is ringed and numbered on the panel for the way it fails, and listed under the picture."""
     f = res["_fields"]; ec = f["ec"]; S = f.get("setup"); view = view or (thinnest(S["bounds"]) if S else "y"); a = "xyz".index(view); o = [i for i in range(3) if i != a]; h = res["grid_mm"]
     i = np.round((ec[:, o[0]] - ec[:, o[0]].min()) / h).astype(int); k = np.round((ec[:, o[1]] - ec[:, o[1]].min()) / h).astype(int); groups = S["groups"] if S else []; ext = _extent(ec, o, h)
-    arrows = _arrows(groups, a, S["bounds"]) if S else []; lim = _limits(ext, arrows) if S else ext; sens = res.get("sensitivity", {})
+    arrows = _arrows(groups, a, S["bounds"]) if S else []; lim = _limits(ext, arrows) if S else ext; hot = res.get("hot_spots", []); sens = res.get("sensitivity", {})
+    weak = np.array(res["weakest_spot_at_mm"], float)[o] if res.get("weakest_spot_at_mm") else None; avoid = [np.array(q["at_mm"], float)[o] for q in hot] + ([weak] if weak is not None else [])
     lines = _legend(groups, res.get("reactions_N", {}), scale)
+    for n, q in enumerate(hot): lines.append(Line2D([], [], marker=f"${n + 1}$", ls="", color="black", ms=7, label=spot_text(q)))
+    if weak is not None: lines.append(Line2D([], [], marker="D", ls="", mfc="none", mec="black", ms=7, label=weak_text(res)))
     if sens.get("add"): lines.append(Line2D([], [], color="#39ff14", lw=2, label="add plastic here"))
     if sens.get("remove"): lines.append(Line2D([], [], color="#00e5ff", lw=2, ls="--", label="plastic doing little: remove"))
     shape = (lim[3] - lim[2]) / (lim[1] - lim[0]); stack = shape < 0.6; rows = len(lines) if len(lines) < 4 else (len(lines) + 1) // 2   # a long low part gets its two panels one over the other, so each is as wide as the page
@@ -164,17 +211,23 @@ def maps(res, path, view=None, scale=1.0, title=""):
         img = np.full((i.max() + 1, k.max() + 1), np.nan); np.fmax.at(img, (i, k), np.where(f["ok"], f[key], 0) * scale)
         im = ax.imshow(img.T, origin="lower", cmap="turbo", vmin=0, vmax=1, extent=ext, zorder=1); ax.set_title(name, fontsize=10); ax.set_xlabel("xyz"[o[0]] + " (mm)"); ax.set_ylabel("xyz"[o[1]] + " (mm)"); ax.set_xlim(*lim[:2]); ax.set_ylim(*lim[2:])
     if lines: fig.legend(handles=lines, loc="outside lower center", ncol=1 if len(lines) < 4 else 2, fontsize=8, frameon=False, title_fontsize=8,
-                         title="filled mark = near side, hollow = far side")
+                         title="filled mark = near side, hollow = far side" + ("; a numbered ring is on the panel for the way that spot fails" if hot else ""))
     fig.suptitle((title + ", " if title else "") + f"build {res['build_axis']}, looking along {view} from +{view}", fontsize=10)
     fig.colorbar(im, ax=list(axs), fraction=0.03, pad=0.02, shrink=0.9).set_label("stress over strength at the first-failure load (1 = first failure)", fontsize=8)
     fig.draw_without_rendering(); s = _scale(axs[0])                         # lay out, give the labels their room, lay out again: see setup
-    if S: lim = _place(arrows, ext, lim, s); [(ax.set_xlim(*lim[:2]), ax.set_ylim(*lim[2:])) for ax in axs]; fig.draw_without_rendering(); s = _scale(axs[0])
-    for ax in axs:
+    if S: lim = _place(arrows, ext, lim, s, avoid); [(ax.set_xlim(*lim[:2]), ax.set_ylim(*lim[2:])) for ax in axs]; fig.draw_without_rendering(); s = _scale(axs[0])
+    for ax, kind in zip(axs, ("in-layer", "between layers")):
         if S: draw_groups(ax, groups, a, S["bounds"], h, s, arrows, outline="white")
         else: ax.plot(f["marks"][:, o[0]], f["marks"][:, o[1]], ".", color="white", ms=1.5); ax.plot(f["loads"][:, o[0]], f["loads"][:, o[1]], ".", color="magenta", ms=1.5)
+        tags = []
         for what, ls, c in (("add", "-", "#39ff14"), ("remove", "--", "#00e5ff")):         # where the sensitivity map says to add plastic, and where to take it away
             for q in sens.get(what, []):
                 (x0, x1), (y0, y1) = [(max(q["box_mm"][0][j], ext[2 * n]), min(q["box_mm"][1][j], ext[2 * n + 1])) for n, j in enumerate(o)]
                 ax.plot([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], "-", color="black", lw=3.4, zorder=10); ax.plot([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], ls, color=c, lw=2.0, zorder=11)
-                ax.text(x0, y1, " " + what + " ", color="black", fontsize=7.5, weight="bold", va="top", ha="left", zorder=12, bbox=dict(boxstyle="square,pad=0.1", fc=c, ec="none"))
+                w = (0.62 * 7.5 * (len(what) + 2) + 4) / s; t = 13 / s; r = 1.3 * RING / s                                   # the tag takes the first corner of its box where it covers no hot spot and no earlier tag, else it sits on top of the box
+                rect = lambda x, y, ha, va: (x - (w if ha == "right" else 0), x + (w if ha == "left" else 0), y - (t if va == "top" else 0), y + (t if va == "bottom" else 0))
+                def gone(v): x0, x1, y0, y1 = rect(*v); return any(x0 - r < p[0] < x1 + r and y0 - r < p[1] < y1 + r for p in avoid) or any(x0 < u[1] and u[0] < x1 and y0 < u[3] and u[2] < y1 for u in tags)
+                v = next((v for v in ((x0, y1, "left", "top"), (x1, y1, "right", "top"), (x0, y0, "left", "bottom"), (x1, y0, "right", "bottom")) if not gone(v)), (x0, y1, "left", "bottom")); tags.append(rect(*v))
+                ax.text(v[0], v[1], " " + what + " ", color="black", fontsize=7.5, weight="bold", va=v[3], ha=v[2], zorder=12, bbox=dict(boxstyle="square,pad=0.1", fc=c, ec="none"))
+        _rings(ax, [(n + 1, np.array(q["at_mm"], float)[o]) for n, q in enumerate(hot) if q["kind"] == kind], weak, s)
     fig.savefig(path, dpi=110); plt.close(fig)

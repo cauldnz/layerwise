@@ -737,6 +737,19 @@ def test_3d_view_page_holds_every_element(tmp_path):
     d = J.loads(re.search(r"const D = (\{.*?\});\n", html, re.S).group(1)); raw = gzip.decompress(base64.b64decode(d["b64"]))
     assert d["n"] == res["elements"] and len(raw) == 9 * d["n"] and d["build"] == res["build_axis"]
     assert [g["kind"] for g in d["groups"]].count("force") == 1 and d["up"] in (-3, -2, -1, 1, 2, 3)
+    assert [q["at"] for q in d["hot"]] == [q["at_mm"] for q in res["hot_spots"]] and [q["n"] for q in d["hot"]] == list(range(1, len(d["hot"]) + 1)) and d["weak"]["at"] == res["weakest_spot_at_mm"]   # issue 67: every hot spot, numbered as in results.json
+
+def test_labels_keep_off_hot_spots_and_panels_fit():
+    """Issues 67 and 68: a force's label goes outside the part on a leader that misses the hot spots, its arrow stops short
+    of one, and the panel is the part, the arrows and the labels, not a third of the picture."""
+    import numpy as np
+    from layerwise import plot
+    ext = [0, 40, 0, 80]; hot = [np.array([20.0, 31.0])]; mk = lambda: [dict(head=np.array([20.0, 18.0]), dir=np.array([0.0, -1.0]), L=13.0, label="150 N", c="k", dash=False)]
+    a = mk(); lim = plot._limits(ext, a); assert lim[0] == -4 and lim[1] == 44 and lim[2] == -4 and lim[3] == 84
+    free = mk(); plot._place(free, ext, lim, 4.0); assert free[0]["tail"][1] == pytest.approx(31.0)                      # nothing to avoid: the full arrow, its tail where the hot spot will be
+    lim2 = plot._place(a, ext, lim, 4.0, hot); q = a[0]; x, y = q["text"][:2]
+    assert plot._clear(q["tail"], q["head"], hot) > 1.5 * plot.RING / 4.0 and plot._clear(q["tail"], np.array([x, y]), hot) > 1.5 * plot.RING / 4.0
+    assert (x < ext[0] or x > ext[1]) and q["leader"] and (lim2[0] < lim[0] or lim2[1] > lim[1])
 
 def test_plastic_that_lifted_off_a_wall_is_checked():
     """Issue 43: beside a push-only wall only the cells touching bearing nodes are skipped. The old rule (2.5 mm beside the
