@@ -36,9 +36,10 @@ the run and says so.
    `results/setup.png` and prints one line per support and load: node count, area, centre, extent and which faces of
    the part it sits on. Look at the picture. Each group has its own colour and name; fixed supports are squares,
    push-only supports are crosses with an arrow for the way they push, springs are diamonds, and each force is an
-   arrow labelled in newtons with its head at the centre of the patch it is spread over. Filled marks are on the near
-   side of the part, hollow ones on the far side. A load that lands on a face you did not mean (an underside, a side
-   face) shows here. Fix the selectors until it is right.
+   arrow with its head at the centre of the patch it is spread over, its newtons written beside the part on a thin
+   leader line. Filled marks are on the near side of the part, hollow ones on the far side; a mark drawn as an outline
+   round another is a second group on the same nodes (a sliding stop on a push-only seat). A load that lands on a
+   face you did not mean (an underside, a side face) shows here. Fix the selectors until it is right.
 5. **Run it:** `layerwise run case.json`. It prints the element count and a time for one solve first, then progress.
    A push-only support or contact repeats the solve, often many times: go by how long the first orientation took. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
@@ -160,7 +161,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `"buckling": true` adds the load at which a thin member bows out.
 - **Several load cases on one part**: `"load_cases": [{"name": "down", "loads": [...]}, {"name": "tug", "loads": [...]}]`.
   Each entry may set `supports`, `loads` or a `load_case`, and anything it leaves out comes from the case. Each is
-  run into its own folder under the results, with its own `setup.png` and maps. The top `results.json` then gives,
+  run into its own folder under the results, with its own `setup.png` and maps, each headed with the case file and the load case's name. The top `results.json` then gives,
   per build orientation, every case's first failure and `load_factor` (first failure over the load that case was
   given), names the `governing_load_case` (the lowest factor) and carries its numbers as the headline, so `compare`
   judges on it. The summary line is the governing case's, then every other case's factor. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can

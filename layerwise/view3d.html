@@ -26,6 +26,7 @@ html,body{margin:0;height:100%;background:#f3f3f1;color:#1a1a1a;font:14px/1.35 s
 const D = /*DATA*/null;
 const $ = id => document.getElementById(id), gl = $("gl").getContext("webgl", {antialias: true}), ov = $("ov").getContext("2d");
 $("title").textContent = D.title; $("head").textContent = D.head;
+const below = () => { $("leg").style.top = $("key").style.top = $("top").offsetHeight + 16 + "px"; }; below(); addEventListener("resize", below);   // a long title wraps on a phone: the key and the colour scale start under it, wherever it ends
 $("leg").open = innerWidth > 700; $("legb").innerHTML = D.groups.map(g => `<div><i style="background:${g.colour}"></i>${g.text}</div>`).join("") +
   (D.hot.length ? `<div><i style="background:#fff;border:2px solid #000;border-radius:50%;box-sizing:border-box"></i>where it first fails (${D.hot[0].kind})</div>` : "") +
   (D.boxes.some(b => b.kind == "add") ? `<div><i style="background:#39ff14"></i>add plastic here</div>` : "") + (D.boxes.some(b => b.kind == "remove") ? `<div><i style="background:#00e5ff"></i>plastic doing little</div>` : "") +
