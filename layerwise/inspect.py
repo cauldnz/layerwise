@@ -21,6 +21,9 @@ def inspect(path, obj=None, recentre=False, png=None):
     mesh, info = load(path, obj, recentre); size = mesh.bounds[1] - mesh.bounds[0]; h = float(np.clip(size.min() / 40, 0.3, 0.75))
     solid, lo = voxelise(mesh, h); info.update(size_mm=size.round(2).tolist(), volume_cm3=round(float(mesh.volume) / 1000, 2), watertight=bool(mesh.is_watertight),
                                                thinnest_extent_axis="xyz"[int(size.argmin())], holes=holes(solid, lo, h), suggested_h=round(float(np.clip(size.max() / 110, 0.5, 2.0)), 2))
+    try:
+        from .profile import profile; info["profile"] = profile(mesh)          # slots and inside bends, with the coordinates the hook load cases ask for
+    except Exception as e: info["profile"] = dict(error=f"no profile: {e}")   # a mesh that will not section cleanly still gets the rest of the report
     if png:
         fig, axs = plt.subplots(1, 3, figsize=(13, 4.4))
         for ax, a in zip(axs, (2, 1, 0)):
