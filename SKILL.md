@@ -36,9 +36,11 @@ the run and says so.
    `results/setup.png` and prints one line per support and load: node count, area, centre, extent and which faces of
    the part it sits on. Look at the picture. Each group has its own colour and name; fixed supports are squares,
    push-only supports are crosses with an arrow for the way they push, springs are diamonds, and each force is an
-   arrow labelled in newtons with its head at the centre of the patch it is spread over. Filled marks are on the near
-   side of the part, hollow ones on the far side. A load that lands on a face you did not mean (an underside, a side
-   face) shows here. Fix the selectors until it is right.
+   arrow with its head at the centre of the patch it is spread over, its newtons written beside the part on a thin
+   leader line. Filled marks are on the near side of the part, hollow ones on the far side; a mark drawn as an outline
+   round another is a second group on the same nodes (a sliding stop on a push-only seat). A `keep` region is a grey
+   outline. A load that lands on a face you did not mean (an underside, a side face) shows here. Fix the selectors
+   until it is right.
 5. **Run it:** `layerwise run case.json`. It prints the element count and a time for one solve first, then progress.
    A push-only support or contact repeats the solve, often many times: go by how long the first orientation took. Runs
    over a minute or two should go in the background and be polled. Output: `results/results.json` and one map per
@@ -46,12 +48,15 @@ the run and says so.
    into the same folder overwrites the first. A key the case schema does not know stops the run, and so does a
    value it cannot use or a mesh that is not there: one line on stderr starting `layerwise:`, saying which field, what
    it got and what it takes, and exit code 1. `--debug` adds the Python traceback.
-6. **Look at the map** before quoting a number. The run also writes `view_build_<axis>.html` beside each map: the same
+6. **Look at the map** before quoting a number. Each hot spot in `hot_spots` is ringed and numbered in that order, on
+   the panel for the way it fails (along layers or between layers), and listed under the picture with its `spot_N`
+   and whether it sets first failure; spots one behind another in the view share a ring. A diamond marks
+   `weakest_spot_at_mm`, and stands in for the ring where that is a hot spot too. The run also writes `view_build_<axis>.html` beside each map: the same
    result in 3D, one file that opens in any browser with nothing to install. Drag to turn it, pinch or scroll to zoom,
    and use the cut slider to slice it open along x, y or z and see the stress inside. Give this file to the user when
    they want to look for themselves. It carries the same support and load marks as `setup.png`, each
-   support with its reaction at the first-failure load, a solid green box where to add plastic and a dashed cyan box
-   where plastic is doing little. Check the red is where the part is thin or the layers are being pulled apart.
+   support with its reaction at the first-failure load, the same numbered rings and diamond as the map, a solid green
+   box where to add plastic and a dashed cyan box where plastic is doing little. Check the red is where the part is thin or the layers are being pulled apart.
 7. **Report** the predicted first-failure load with its range, what governs, mass, strength per gram, the
    sustained-load figure, and the reactions at the fixings. Then say what would raise it.
 8. **Iterate.** Change one thing (orientation, a thickness, a brace, a fillet; `sensitivity` says where), run again at
@@ -160,13 +165,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
 - `"buckling": true` adds the load at which a thin member bows out.
 - **Several load cases on one part**: `"load_cases": [{"name": "down", "loads": [...]}, {"name": "tug", "loads": [...]}]`.
   Each entry may set `supports`, `loads` or a `load_case`, and anything it leaves out comes from the case. Each is
-  run into its own folder under the results, with its own `setup.png` and maps. The top `results.json` then gives,
+  run into its own folder under the results, with its own `setup.png` and maps, each headed with the case file and the load case's name. The top `results.json` then gives,
   per build orientation, every case's first failure and `load_factor` (first failure over the load that case was
   given), names the `governing_load_case` (the lowest factor) and carries its numbers as the headline, so `compare`
   judges on it. The summary line is the governing case's, then every other case's factor. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
   spare it. Give each case the load it really sees, since the factors are compared.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
-  sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
+  sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures as a grey outline.
 - `"view": "z"` sets the axis the stress maps look along. The default is the axis the part is thinnest in, so the
   profile shows; `"all"` also writes one map along each axis.
 - **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":

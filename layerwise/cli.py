@@ -46,7 +46,7 @@ def run_cases(a, case, base, out):
         d = os.path.join(out, nm.replace("/", "_").replace(" ", "_")); os.makedirs(d, exist_ok=True); f = os.path.join(d, "case.json"); json.dump(sub, open(f, "w"), indent=1); subs.append((nm, d, f))
     for nm, d, f in subs:
         if not a.quiet: print(f"--- load case: {nm}")
-        call(["run", f, "--out", d, "--no-summary"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
+        call(["run", f, "--out", d, "--no-summary", "--heading", f"{os.path.basename(base)}/{os.path.basename(a.case)}, load case {nm}"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
     if a.dry_run: print("Nothing was solved. Look at setup.png in each of: " + ", ".join(d for _, d, _ in subs)); return 0
     res = {nm: {r["build_axis"]: r for r in json.load(open(os.path.join(d, "results.json")))} for nm, d, _ in subs}; out_list = []
     for b in next(iter(res.values())):
@@ -83,7 +83,7 @@ def call(argv=None):
     """main without the catch, for callers that deal with the error themselves."""
     dbg = argparse.ArgumentParser(add_help=False); dbg.add_argument("--debug", action="store_true", help="show the Python traceback when a run stops on an error")
     ap = argparse.ArgumentParser(prog="layerwise"); sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true")
+    r = sub.add_parser("run", parents=[dbg]); r.add_argument("case"); r.add_argument("--out", default=None); r.add_argument("--quiet", action="store_true"); r.add_argument("--no-summary", action="store_true"); r.add_argument("--heading", default=None, help=argparse.SUPPRESS)   # set by run_cases: the case file that was run and the load case, not the copy in the load case's folder
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: the noise floor for comparing two designs on one grid size")
@@ -120,7 +120,7 @@ def call(argv=None):
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     if "load_cases" in case: return run_cases(a, case, base, out)
     log = (lambda *x: None) if a.quiet else print
-    name = os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")
+    name = a.heading or os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")
     def on_setup(S): plot.setup(S, png, f"{name}: supports and loads as placed, before solving ({S['grid_mm']} mm grid)")   # written before the solve, so a run that is stopped still leaves it
     if a.dry_run:
         r = C.run(case, base, log=log, dry_run=True, on_setup=on_setup)[0]; print(plot.table(r.pop("_setup")))
