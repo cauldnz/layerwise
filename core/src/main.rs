@@ -534,11 +534,11 @@ fn main() {
     let mut lmax: Vec<f64> = Vec::new(); let mut log = Vec::new(); let mut total_it = 0; let mut r_full = vec![0f64; nd]; let mut ut = vec![0f64; nd];
     let passes = if cand.is_empty() && pairs.is_empty() { 1 } else if pairs.is_empty() { 40 } else { 80 };
     // while the contact patch is still moving, solve loosely; once it settles, solve to the asked tolerance and check again
-    let loose = env("LAYERWISE_LOOSE", 1e-4).max(p.tol); let mut tight = passes == 1;
+    let loose = env("LAYERWISE_LOOSE", 1e-4).max(p.tol); let mut tight = passes == 1; let mut stuck = false;
     let mut kept: Option<(Vec<Level>, Dense)> = None;
     let mut seen = std::collections::HashSet::new();
     for pass in 0..passes {
-        let tol = if tight { p.tol } else { loose };
+        let tol = if tight || stuck { p.tol } else { loose };
         let ts = Instant::now();
         let mask: Vec<f64> = (0..nd).map(|q| if fixed[q] == 0.0 && !act[q] { used[q] } else { 0.0 }).collect();
         let mut links: Vec<Vec<(usize, f64)>> = pairs.iter().zip(&closed).filter(|(_, &c)| c).map(|(q, _)| [(q.0, 1.0), (q.1, -1.0)].into_iter().filter(|e| mask[e.0] > 0.0).collect()).collect();
@@ -581,13 +581,19 @@ fn main() {
         for (&q, &sg) in cand.iter().zip(&p.cand_sign) { if act[q] { if r_full[q] * sg < 0.0 { release.push(q); } } else if fixed[q] == 0.0 && u[q] * sg < -1e-7 { add.push(q); } }
         let (mut open, mut shut) = (Vec::new(), Vec::new());
         let umax = ut.par_iter().map(|v| v.abs()).reduce(|| 0.0, f64::max); let mut worst = 0f64;
+        // how much force the pairs still changing sides carry, against all the force in contact: a few pairs trading places at next to no force is a settled patch
+        let (mut carried, mut flicker) = (0f64, 0f64);
+        for &q in &cand { if act[q] { carried += r_full[q].abs(); } } for &q in &release { flicker += r_full[q].abs(); }
         for (i, q) in pairs.iter().enumerate() { let over = ut[q.0] - ut[q.1] - q.2;
-            if closed[i] { let force = lam[i] + p.penalty * over; if force < 0.0 { open.push(i); lam[i] = 0.0; } else { lam[i] = force; worst = worst.max(over.abs()); } }
-            else if over > 1e-7 { shut.push(i); } }
+            if closed[i] { let force = lam[i] + p.penalty * over; if force < 0.0 { open.push(i); lam[i] = 0.0; flicker += -force; } else { lam[i] = force; carried += force; worst = worst.max(over.abs()); } }
+            else if over > 1e-7 { shut.push(i); flicker += p.penalty * over; } }
         let leaking = worst > 1e-4 * umax;                                             // multipliers still catching up with the overlap
         let held = act.iter().filter(|&&a| a).count() + closed.iter().filter(|&&c| c).count(); let changes = release.len() + add.len() + open.len() + shut.len();
-        log.push(format!("{{\"pass\": {}, \"held\": {}, \"release\": {}, \"add\": {}, \"cg\": {}, \"residual\": {:.2e}, \"setup_s\": {:.2}, \"solve_s\": {:.2}}}", pass, held, release.len() + open.len(), add.len() + shut.len(), its, rel, setup, tc.elapsed().as_secs_f64()));
-        let settled = changes <= std::cmp::max(1, held / 50) && !leaking;
+        let settled = (changes <= std::cmp::max(1, held / 50) || (add.len() <= std::cmp::max(1, held / 50) && flicker <= 0.005 * carried)) && !leaking;
+        log.push(format!("{{\"pass\": {}, \"held\": {}, \"release\": {}, \"add\": {}, \"cg\": {}, \"residual\": {:.2e}, \"setup_s\": {:.2}, \"solve_s\": {:.2}, \"settled\": {}, \"flicker\": {:.2e}}}", pass, held, release.len() + open.len(), add.len() + shut.len(), its, rel, setup, tc.elapsed().as_secs_f64(), settled, flicker / carried.max(1e-300)));
+        // nothing changed sides but the closed pairs still overlap: a loose solve can stop before it moves at all, and the multipliers then
+        // climb on a stale overlap until pairs let go for no reason. From here on solve to the asked tolerance.
+        if changes == 0 && leaking { stuck = true; }
         if passes == 1 || (settled && tight) { break; }
         if settled { tight = true; continue; }
         for q in release { act[q] = false; } for q in add { act[q] = true; }

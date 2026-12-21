@@ -244,6 +244,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if psl: M.part_mass = [s["mass_g"] if s else g for s, g in zip(psl, M.part_mass)]; M.mass = sum(M.part_mass)   # the sliced parts weigh what the slicer laid down
         M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
+        if 0 < float(ct.get("reach", 0)) < h: log(f"  WARNING: contact reach {float(ct['reach']):g} mm is under one {h:g} mm grid cell. Gaps are counted in whole cells, so only faces already touching are paired and a real gap will never close. Use a reach of at least {h:g}.")
         fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); pmarks = np.zeros(M.nn, bool); bearing_only = bool(case.get("exclude_bearing_only", True)); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m & (s["type"] != "push_only" or not bearing_only) & bool(s.get("exclude", True))
@@ -282,11 +283,14 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if restrained(M, fixed, spring, contact, F, names): contact = (contact[0], contact[1], contact[0]); log("  the push-only support is all that holds the part along its axis: starting in contact everywhere")
         tsolve = time.time(); u = M.solve(np.concatenate(fixed) if fixed else np.array([], int), F, contact=contact, buckle=4 if case.get("buckling") else 0, ubar=ubar if moved else None, spring=spring if spring.any() else None, modal=modal); tsolve = time.time() - tsolve
         last = (getattr(M, "core_info", None) or {}).get("passes", [{}])[-1].get("residual", 0.0)
-        ps = (getattr(M, "core_info", None) or {}).get("passes", [{}]); moving = len(ps) > 1 and ps[-1]["release"] + ps[-1]["add"] > max(1, ps[-1]["held"] // 50)   # the contact patch never stopped changing
+        ps = (getattr(M, "core_info", None) or {}).get("passes", [{}]); moving = len(ps) > 1 and not ps[-1].get("settled", ps[-1]["release"] + ps[-1]["add"] <= max(1, ps[-1]["held"] // 50))   # the contact patch never stopped changing (the core says; an older core is judged by counts)
         off = max(abs(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + total[k])) for k in range(3)) if not moved else 0.0                         # supports must carry exactly the load
         if not np.isfinite(u).all() or not last <= 1e-3 or moving or getattr(M, "unsettled", False) or off > 0.02 * max(float(np.linalg.norm(total)), 1e-12):
-            raise RuntimeError(f"build {b}: the solve did not settle (residual {last:.1e}, {off:.3g} N of the load not carried by the supports), so there is no result. The part can still move freely somewhere: "
-                               "a support that holds only some axes, a push-only support the load pulls away from, or a part held on a single line. Check the supports.")
+            why = (f"the contact patch was still changing after {len(ps)} passes ({ps[-1]['release']} pairs letting go and {ps[-1]['add']} closing of {ps[-1]['held']} held)" if moving or getattr(M, "unsettled", False) else
+                   f"residual {last:.1e}, {off:.3g} N of the load not carried by the supports")
+            raise RuntimeError(f"build {b}: the solve did not settle ({why}), so there is no result. The part can still move freely somewhere: "
+                               "a support that holds only some axes, a push-only support the load pulls away from, a part held on a single line"
+                               + (", or parts that never come to rest on each other (check \"contact\": a gap wider than `reach` is never closed)" if "parts" in case or "contact" in case else "") + ". Check the supports.")
         r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []
         if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
         P = float(np.linalg.norm(total))

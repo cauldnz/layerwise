@@ -85,7 +85,7 @@ are kept and added.
 | `lug` | `base`, `pin`, `pull` | `fixing` | Screws in the base, load on the wall of the largest hole along the `pin` axis. |
 | `lever` | `pivot` | `held`, `held_length`, `grip`, `push` | Hub hole along `pivot` held, or the `held` end gripped; pushed sideways at the far end. |
 | `beam` | `down` | `span`, `seat`, `at` | Both ends seated, load at mid-span (`at` is a fraction of the span). |
-| `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
+| `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. Give the real bar: one thinner than the bend is slid against the pull until it touches, and bears on the arc it touches. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
 | `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: put both in `load_cases` and the lower governs. |
 
 `"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,
@@ -184,7 +184,9 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   figures. It is a fixture unless the part says `"fixture": false`. With that and `"strength"` (MPa) in the dict, its
   largest principal tension is checked against that and shows as `in-layer`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
-  between parts. Gaps thinner than one grid cell are not seen: the grid fuses them.
+  between parts. Gaps thinner than one grid cell are not seen inside one part: the grid fuses them. Between two parts
+  placed with their real clearance (a hook on a panel with 0.3 mm a side), give a `reach` of at least one grid cell:
+  the run warns when it is smaller, because then only faces already touching are paired.
 - **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
   G-code in place of the wall and infill estimate, so the test is of the real print. Prefer it whenever a slicer is
   there. It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
