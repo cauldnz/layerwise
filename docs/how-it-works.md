@@ -1,58 +1,61 @@
 # How it works
 
-## FEA in one page
+## FEA, from scratch
 
-Finite element analysis (FEA, or FEM for the method) is how engineers work out what a solid thing does under load
-when it's too awkward a shape for a formula. A beam has a textbook equation. A bracket with a fillet, two screw holes
-and a hollow leg doesn't.
+A beam has a textbook formula. A bracket with a fillet, two screw holes and a hollow leg doesn't, and that's what
+finite element analysis is for. You cut the part into lots of small pieces simple enough to handle on their own. Each
+one is a little block that stretches and shears in a known way when its corners move, and neighbouring blocks share
+corners, so they have to move together. You hold the corners where the screws are, push on the ones where the load
+goes, and write down that at every corner the forces from all the blocks touching it have to balance. That's tens of
+thousands of equations for a typical part, and solving them tells you how far every corner moved.
 
-So you cut the part into lots of small simple pieces, the elements, that you do know how to handle. Each element is a
-little block that stretches and shears in a predictable way when its corners move. Neighbouring elements share
-corners, so they have to move together. Hold some corners still where the screws are, push on others where the load
-goes, and you get one big set of equations: for every corner, the forces from all the elements touching it have to
-balance. Solve that and you know how far every corner moved. From how much each element got stretched you get its
-strain, and from the strain and the material's stiffness its stress, which is force per area, in MPa.
+From how much each block got stretched you get its strain, and from the strain and the material's stiffness its
+stress, the force per square millimetre (MPa) inside the plastic. Compare that with what the plastic can stand and you
+know where it gives out first, and at what load. The maths is old and well understood. Most of the skill is in the
+inputs: the shape of the blocks, how the part is really held, and the material figures.
 
-The last step is comparing that stress with how much the plastic can take. Where the stress reaches the strength, the
-part starts to fail.
+## What's different about a print
 
-That's all FEA is. The hard parts are getting the elements, the supports and the material right, and knowing how far
-to believe the answer.
+General-purpose FEA tools treat a part as one solid lump of the same material all the way through. A print isn't
+that. It's two to six walls round the outside, a few solid layers top and bottom, and inside mostly air with a thin
+lattice of infill. And it's built up in layers, which stick to each other far less well than the plastic holds
+together along a line. For PETG the bond between layers keeps about half the plastic's tensile strength. A lot of
+printed parts that should be strong snap cleanly along a layer line, and an ordinary FEA run won't see it coming.
 
-## What layerwise does differently
+layerwise fills the mesh with little cubes on a grid, usually 0.5 to 1.5 mm across. Cubes are crude at curved
+surfaces, which come out stepped, but they line up with the way a slicer thinks, in layers and lines, so each cube can
+be told what's in it. When a slicer is installed, layerwise slices the part and reads the G-code back. A cube that is
+all wall gets full stiffness, one in the infill gets a small fraction of it, and the ones in between get a mix. With
+no slicer it estimates the walls and infill from your settings.
 
-Most FEA tools assume the part is one solid, uniform material. A print isn't. It's walls, a skin top and bottom, and
-mostly empty infill, built up in layers, and the joints between the layers are much weaker than the plastic along them.
-Plenty of printed parts that look strong snap along a layer line at a fraction of the load the plastic itself could
-take. So layerwise does four things a general tool doesn't:
+Each cube's stiffness and strength also depend on which way the layers run through it. Strength gets checked twice,
+along the layers against the plastic's own strength and between them against the layer bond in pull and in shear, and
+whichever goes first is what the result reports as `in-layer` or `between layers`. That one word is often the most
+useful thing in the output, because "between layers" usually means try printing it another way up.
 
-- **The elements are cubes on a grid.** The mesh is filled with cubes of size `h` (usually 0.5 to 1.5 mm), which
-  makes every part easy to mesh and makes the print easy to map onto it, because the slicer works in layers and lines
-  too. The cost is that curved surfaces become steps, and the answer moves a little with where the grid falls.
-- **Each cube knows what plastic it holds.** From the slicer's G-code (or an estimate) each cube is wall, skin,
-  infill, or a mix, and gets the stiffness to match. Infill cubes are much softer.
-- **The material is weaker in one direction.** Each cube's stiffness and strength depend on which way the layers run.
-  Strength is checked twice: along the layers, against the plastic's tensile strength, and between them, against the
-  layer bond in tension and shear. Whichever gives out first is what the result calls `in-layer` or `between layers`.
-- **First failure is read across the part.** Stress at a sharp corner on a grid of cubes is never quite real, so the
-  headline isn't the single worst cube. It's the load at which the worst 0.2% of the checked plastic reaches its limit.
-  `weakest_spot_N` is there for the case where one small place matters more than that.
+The headline failure load isn't the single worst cube. On a grid of cubes, the stress at a sharp inside corner keeps
+climbing as the cubes get smaller and never settles on a real number, so the headline is the load at which the worst
+0.2% of the checked plastic reaches its limit. A separate figure, `weakest_spot_N`, catches the case where one small
+place is the real problem.
 
-The model is linear: double the load, double the stress. That's why one run at 100 N tells you the failure load: it's
-100 N scaled up until the stress hits the strength. It also means it can't see big bends, a part slipping off its
-support, or plastic slowly creeping under a load left on for months.
+## Why one run at 100 N is enough
 
-## Supports and contact
+The model is linear: double the load and every stress doubles. So you run it once at a convenient load, see how close
+the worst plastic is to its limit, and scale. That's also its main limit. It can't follow a part through a big bend,
+see it slip off a hook, or watch plastic creep under a shelf of books over a year.
 
-Real supports aren't all glue. A wall behind a bracket pushes back but can't pull, so the bracket can lift off it. That
-makes the problem non-linear, and layerwise solves it by repeating the solve: find which parts of the wall are being
-pulled on, let them go, solve again, until it settles. Parts bearing on each other work the same way. That's why runs
-with a wall or contact take several times longer than one solve.
+Some supports aren't linear, though. A wall behind a bracket can push but not pull, so where the bracket tries to lift
+away, the wall has to let go. layerwise handles that by solving, freeing the bits of wall that are pulling, and solving
+again until nothing changes. Parts pressing on each other work the same way. It's why a case with a wall or contact
+takes several times longer than one without.
 
-## Checking it
+## How it's checked
 
-The solver writes its models out for [CalculiX](http://www.calculix.de), an established open-source FEA code, and gets
-the same answer on the same mesh to seven digits. On CalculiX's own finer mesh of curved elements the answers land
-within the spread you'd expect between two different meshes. Buckling is checked against Euler's formula for a column.
-All of that is in [validation/](../validation/). None of it says the material figures or the failure rule match a real
-broken part. That needs printing and breaking parts, which is next.
+The validation scripts write layerwise's models out for [CalculiX](http://www.calculix.de), an established open-source
+FEA code, and CalculiX gives the same displacements and stresses to seven digits. On CalculiX's own finer mesh of curved
+elements the answers differ by about what you'd expect between two different meshes of the same part. Buckling is
+checked against Euler's formula for a column, and the mass against the designers' own slicers. The record is in
+[validation/](../validation/).
+
+None of that checks the material figures or the failure rule against a part actually breaking. Until there's a test
+rig doing that, use the numbers to rank designs and orientations, and treat the absolute values as rough.
