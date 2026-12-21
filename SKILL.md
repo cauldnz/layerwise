@@ -189,8 +189,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   none it logs `not slicing` and uses the estimate. Sliced without skirt or brim, and with the slicer free to add
   supports where its own overhang check wants them: the part is still simulated on its own, and what the slicer added
   is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`;
-  `{"enable_support": "0"}` turns supports off. G-code is kept in `cache` inside the results
-  folder (or `$LAYERWISE_CACHE`), so a repeat run does not slice again. Needs the Rust core. With `parts`, each
+  `{"enable_support": "0"}` turns supports off. G-code is kept in `~/.cache/layerwise` (`$XDG_CACHE_HOME/layerwise`
+  if that is set, or `$LAYERWISE_CACHE`), under a key made from the mesh as it lies on the bed and the settings. So a
+  repeat run, another load on the same part or a second `--out` folder does not slice again: the log says `slicing`
+  or `G-code from cache` for each orientation. Needs the Rust core. With `parts`, each
   printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and
   parts that are not printed are left alone.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
@@ -216,7 +218,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
 - `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). Without
   `slice`, a change to one of these may not show; `compare` warns when two runs differ in one.
-- `solve_s`: how long this orientation took.
+- `slice_s`, `solve_s`, `total_s`: seconds this orientation spent in the slicer (0 when the G-code came from the
+  cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
+  sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
+  the cases.
 - `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
 - `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
   with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.

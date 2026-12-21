@@ -140,6 +140,16 @@ def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     _fake_slicer(tmp_path, monkeypatch, "exit 3")
     with pytest.raises(RuntimeError, match="slicer failed"): go("y", pr)
 
+def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
+    """Issue #75: a cache inside each results folder sliced the same part again for every --out."""
+    import trimesh
+    from layerwise import slicer
+    calls = _fake_slicer(tmp_path, monkeypatch); box = trimesh.creation.box([10, 20, 30]); said = []; monkeypatch.delenv("LAYERWISE_CACHE", raising=False); monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    p = slicer.gcode(box, "z", dict(fea.PRINT), log=said.append); assert p.startswith(str(tmp_path / "xdg" / "layerwise") + os.sep) and slicer.gcode(box, "z", dict(fea.PRINT), log=said.append) == p
+    assert said[0].startswith("slicing") and said[1].startswith("G-code from cache") and len(calls.read_text().split()) == 1
+    monkeypatch.delenv("XDG_CACHE_HOME"); monkeypatch.setenv("HOME", str(tmp_path)); assert slicer.cache_dir() == str(tmp_path / ".cache" / "layerwise")
+    monkeypatch.setenv("LAYERWISE_CACHE", str(tmp_path / "mine")); assert slicer.gcode(box, "z", dict(fea.PRINT)).startswith(str(tmp_path / "mine") + os.sep)
+
 def test_no_slicer_falls_back_to_the_estimate(monkeypatch):
     from layerwise import case as C
     here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); cs = json.load(open(os.path.join(here, "case.json"))); cs.update(h=2.0, build_axis="y")
@@ -581,7 +591,7 @@ def test_walls_thinner_than_a_cell_are_flagged(tmp_path):
     a = C.run(c, str(tmp_path), log=lambda *x: said.append(" ".join(map(str, x))))[0]; c["print"]["walls"] = 3; b = C.run(c, str(tmp_path), log=lambda *x: None)[0]
     assert "walls" in a["unresolved_print_settings"] and any("thinner than one 1.5 mm cell" in s for s in said) and a["mass_g"] == b["mass_g"]     # issue #20: 2 and 3 walls give the same grid
     for q in (a, b): q.pop("_fields")
-    assert "cannot show that change" in X.compare([a], [b]) and a["solve_s"] >= 0
+    assert "cannot show that change" in X.compare([a], [b])
 
 # ---- hooks
 

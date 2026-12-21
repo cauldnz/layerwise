@@ -4,7 +4,8 @@ find() takes $LAYERWISE_SLICER, else bambu-studio, orca-slicer or prusa-slicer o
 STL and three small settings files (printer, process, filament); PrusaSlicer gets flags. No skirt or brim. Supports are
 left to the slicer: it adds them where its own overhang check asks, and what it adds is how we know an orientation
 needs them (the part is still simulated on its own). `"enable_support": "0"` in the case's `slice` dict turns them off.
-G-code is cached by a hash of the mesh as it lies on the bed and the settings. Run with Bambu Studio 2.9 and with
+G-code is cached by a hash of the mesh as it lies on the bed and the settings, in one folder per user (cache_dir), so
+variants of a part sent to different results folders share a slice. Run with Bambu Studio 2.9 and with
 PrusaSlicer 2.7.2 (issue #33); the Orca route has not been run.
 
 The slicer wants z up. UP[b] lists, for each slicer axis, the mesh axis it takes when mesh axis b points up: a turn,
@@ -44,8 +45,13 @@ def prusa_flags(pr, rho, extra):
          "bottom-solid-min-thickness": 0, "fill-density": f"{100 * pr['infill']:g}%", "extrusion-width": pr["line"], "first-layer-extrusion-width": pr["line"], "skirts": 0, "filament-density": f"{rho:g}", "support-material": True}
     f.update(extra); return [x for k, v in f.items() if v is not False for x in (("--" + k.replace("_", "-"),) if v is True else ("--" + k.replace("_", "-"), str(v)))]   # True is a bare switch
 
-def gcode(mesh, b, pr, rho=1.24, family="PLA", cache="results/cache", extra=None, exe=None):
-    """G-code for the mesh printed with mesh axis b up. Returns its path, or None when there is no slicer."""
+def cache_dir():
+    """$LAYERWISE_CACHE, else layerwise under the user's cache folder ($XDG_CACHE_HOME or ~/.cache)."""
+    return os.environ.get("LAYERWISE_CACHE") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "layerwise")
+
+def gcode(mesh, b, pr, rho=1.24, family="PLA", cache=None, extra=None, exe=None, log=lambda x: None):
+    """G-code for the mesh printed with mesh axis b up. Returns its path, or None when there is no slicer. log is told
+    whether the slicer ran or the cache had it."""
     exe = exe or find()
     if not exe: return None
     m = mesh.copy(); m.vertices = to_bed(m.vertices, b); size = m.bounds[1] - m.bounds[0]; prusa = "prusa" in os.path.basename(exe).lower()
@@ -54,9 +60,9 @@ def gcode(mesh, b, pr, rho=1.24, family="PLA", cache="results/cache", extra=None
         m.apply_translation([(bed - size[0]) / 2 - m.bounds[0][0], (bed - size[1]) / 2 - m.bounds[0][1], -m.bounds[0][2]])
     cfg = prusa_flags(pr, rho, extra or {}) if prusa else bambu_settings(pr, rho, family, size, extra or {})
     key = hashlib.sha1(np.ascontiguousarray(m.vertices, "<f8").tobytes() + np.ascontiguousarray(m.faces, "<i8").tobytes() + json.dumps([cfg, os.path.basename(exe)], sort_keys=True).encode()).hexdigest()[:16]
-    d = os.path.abspath(os.path.join(cache, key)); out = os.path.join(d, "plate_1.gcode")
-    if os.path.exists(out): return out
-    os.makedirs(d, exist_ok=True); stl = os.path.join(d, "part.stl"); m.export(stl)
+    d = os.path.abspath(os.path.join(cache or cache_dir(), key)); out = os.path.join(d, "plate_1.gcode")
+    if os.path.exists(out): log(f"G-code from cache ({d})"); return out
+    log(f"slicing with {os.path.basename(exe)}"); os.makedirs(d, exist_ok=True); stl = os.path.join(d, "part.stl"); m.export(stl)
     if prusa: cmd = [exe, "--export-gcode", "--output", out] + cfg + [stl]
     else:
         for k, v in cfg.items(): json.dump(v, open(os.path.join(d, k + ".json"), "w"))
