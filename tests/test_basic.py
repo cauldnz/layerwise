@@ -764,3 +764,37 @@ def test_weakest_spot_sees_a_notch_the_headline_cannot(tmp_path):
     except Exception as e: pytest.skip(f"no mesh boolean engine here: {e}")
     assert b["weakest_spot_N"] < 0.85 * a["weakest_spot_N"] and b["first_failure_at"] and all("spot_N" in q and "sets_headline" in q for q in b["hot_spots"])
     assert abs(b["weakest_spot_at_mm"][0] - 12) < 4 and b["weakest_spot_at_mm"][2] > 8                     # at the notch, on the stretched side
+
+
+OWN = dict(Ep=1790.0, Ez=1580.0, nu=0.38, Gz_factor=0.85, Xt=48.0, Zt=23.0, S=20.0)
+def test_a_material_dict_takes_density_in_g_per_cm3(tmp_path):
+    """Issue #78: a printed dict took g/mm3 and an isotropic one g/cm3, so a copied figure was out by 1000 in mass."""
+    from layerwise import case as C
+    def run(m): said = []; r = C.run(_box_case(tmp_path, material=m), str(tmp_path), log=lambda *x: said.append(" ".join(map(str, x))))[0]; return r, [x for x in said if "rho" in x]
+    (new, n1), (old, n2), (petg, n3) = run(dict(OWN, rho=1.25)), run(dict(OWN, rho=1.25e-3)), run("PETG")
+    assert new["mass_g"] == old["mass_g"] == petg["mass_g"] > 0 and not n1 and not n3 and len(n2) == 1 and "read as g/mm3" in n2[0] and "1.25 g/cm3" in n2[0]
+    assert new["material_source"] == "the case's own figures" and fea.resolve_material(dict(OWN, rho=1.25))["rho"] == pytest.approx(1.25e-3)
+    show = materials.describe(materials.material("PETG")); row = lambda k: next(x.split()[1:3] for x in show.splitlines() if x.split()[0] == k)
+    assert row("rho") == ["1.25", "g/cm3"] and row("Xt") == ["48", "MPa"] and materials.material("PETG")["rho"] == 1.25e-3           # shown in the case file's unit, kept in the solver's
+
+def test_base_overrides_figures_of_a_family(tmp_path):
+    """Issue #78: a datasheet gives two or three figures; the rest come from the family named in "base"."""
+    from layerwise import case as C
+    petg = materials.material("PETG"); m = fea.resolve_material({"base": "petg", "Xt": 50, "Zt": 30, "rho": 1.27})
+    assert (m["Xt"], m["Zt"], m["Yt"], m["rho"]) == (50, 30, 30, pytest.approx(1.27e-3)) and all(m[k] == petg[k] for k in ("Ep", "Ez", "nu", "Gz_factor", "S", "Sy", "Ey"))
+    assert m["source"] == petg["source"] + ", with the case's own Xt, Zt, rho" and m["provenance"]["Xt"] == "the case's own figure" and petg["Xt"] == 48.0 and fea.resolve_material({"base": "PETG"}) == petg
+    a = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *x: None)[0]; b = C.run(_box_case(tmp_path, material={"base": "PETG", "Xt": 24}), str(tmp_path), log=lambda *x: None)[0]
+    assert b["material_source"].endswith("with the case's own Xt") and b["material"] == "PETG" and b["mass_g"] == a["mass_g"] and a["strength"]["median"]["governs"] == "in-layer"
+    assert all(b["strength"][l]["first_failure_N"] == pytest.approx(a["strength"][l]["first_failure_N"] / 2, rel=2e-3) for l in ("p25", "median", "p75", "tds"))     # the figure given holds at every level
+
+@pytest.mark.parametrize("mat, says", [
+    ({"Xt": 50, "Ep": 2000}, 'material: the dict lacks "Ez", "nu", "Gz_factor", "Zt", "S", "rho". .* add "base": "PETG"'),
+    ({"base": "PETG", "xt": 50}, 'material: "xt" cannot be put over "base": "PETG". The figures that can: "Ep"'),
+    ({"base": "UNOBTAINIUM", "Xt": 50}, "no data for 'UNOBTAINIUM'.*\"material\": {\"base\": \"PETG\""),
+    ("UNOBTAINIUM", "no data for 'UNOBTAINIUM'.*\"material\": {\"base\": \"PETG\""),
+    ({"isotropic": True, "nu": 0.3}, 'the "isotropic" dict lacks "E"')])
+def test_material_errors_name_case_file_keys(tmp_path, mat, says):
+    """Issue #78: the messages pointed at materials.material() and anchor=, which a case file cannot say."""
+    from layerwise import case as C
+    with pytest.raises(ValueError, match=says) as e: C.run(_box_case(tmp_path, material=mat), str(tmp_path), log=lambda *x: None)
+    assert "materials.material" not in str(e.value) and "anchor=" not in str(e.value) and "level=" not in str(e.value)

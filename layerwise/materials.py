@@ -12,7 +12,9 @@ Two sources, kept apart:
     built by summarise_mytechfun.py from the private workbook). The workbook itself is never read here. These carry
     what a datasheet does not: how much the layers lose in tension and in shear, one-minute creep, a heat limit.
 
-Fields the rig uses: Ep, Ez, nu, Gz_factor (stiffness, MPa), Xt, Zt, S (strength, MPa), rho (g/mm3).
+Fields the rig uses: Ep, Ez, nu, Gz_factor (stiffness, MPa), Xt, Zt, S (strength, MPa), rho. Density is g/mm3 in these
+dicts and in the tables below, the unit the solver's mm and MPa go with. A case file and `materials show` use g/cm3,
+as datasheets do; fea.resolve_material and describe() convert.
 Used only where G-code gives a cell one bead direction ("bead": true): Ey, Yt, Sy, the stiffness, tensile strength and
 shear strength across neighbouring beads within one layer. Nothing in our data measures them, so they default to the
 across-layer figures Ez, Zt, S. A dict without them gets the same defaults.
@@ -145,7 +147,8 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
         raise ValueError(f"no data for {family!r}; measured: {available()[0]}, on datasheet figures: {available()[1]}. Other materials come from "
                          "MyTechFun's results table, a benefit for his Patreon supporters: get the workbook from "
                          "https://www.patreon.com/mytechfun and run `layerwise materials import <workbook.xlsx>` "
-                         "(it stays on your machine), or pass your own figures as anchor={...} with level='tds'.")
+                         "(it stays on your machine), or give your own figures in the case: \"material\": {\"base\": \"PETG\", \"Xt\": 50, ...} "
+                         "starts from a family that is here and replaces the figures given (keys and units: SKILL.md, Materials).")
     if level not in ("median", "p25", "p75", "tds"): raise ValueError("level: median, p25, p75 or tds")
     prov, warn = {}, []
     fibre = _cls(family) != "ALL-PLAIN"
@@ -220,12 +223,15 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
                 family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
 
 
+UNITS = dict(Ep="MPa", Ez="MPa", Ey="MPa", Xt="MPa", Zt="MPa", S="MPa", Yt="MPa", Sy="MPa", Sp="MPa", rho="g/cm3", heat_limit_C="C")
+
 def describe(m):
-    """Plain-text table of a material dict: value and source per field."""
+    """Plain-text table of a material dict: value, unit and source per field. Density is shown in g/cm3, the unit a
+    case file takes, so a figure copied from here into a case is right."""
     keys = ["Ep", "Ez", "Ey", "nu", "Gz_factor", "Xt", "Zt", "S", "Yt", "Sy", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
     out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}, source: {m.get('source', 'custom')}"]
     for k in keys:
-        v = m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s}  {m['provenance'].get(k, '')}")
+        v = m[k] * 1000 if k == "rho" and m[k] is not None else m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s} {UNITS.get(k, ''):5s}  {m['provenance'].get(k, '')}")
     out += [f"  ! {w}" for w in m["warnings"]]
     return "\n".join(out)
 

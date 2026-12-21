@@ -22,19 +22,48 @@ XI = 2.0 * OFF - 1
 from . import materials as _materials
 
 REQUIRED = ("Ep", "Ez", "nu", "Gz_factor", "Xt", "Zt", "S", "rho")
+_keys = lambda ks: ", ".join(json.dumps(k) for k in ks)
+BEAD = (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S"))                             # across-bead figures and the across-layer ones they default to
 
 
-def resolve_material(mat=None):
-    """None -> PETG median; a family name -> its median; a dict is checked and passed through.
+def override(m, over):
+    """A family's dict with some figures replaced (`over`, rho in g/mm3). Nothing else moves with them, except that an
+    across-bead figure not given follows its across-layer one, as it does in the family."""
+    m = dict(m, **over); m["provenance"] = dict(m.get("provenance", {}), **{k: "the case's own figure" for k in over})
+    for k, z in BEAD:
+        if z in over and k not in over: m[k] = m[z]; m["provenance"][k] = f"= {z}, the case's own figure"
+    m["source"] = f"{m['source']}, with the case's own {', '.join(over)}"; m["overrides"] = over; return m
+
+
+def resolve_material(mat=None, log=None):
+    """None -> PETG median; a family name -> its median; a dict of the user's own figures is checked and turned into
+    what the solver reads. Density comes in as g/cm3 and leaves as g/mm3, the unit every dict past this point is in
+    (so is a dict from materials.material, which passes through). A printed dict's rho under 0.02 can only be the
+    g/mm3 this took before issue 78: it is read as that, and `log` is told.
+    {"base": "PETG", "Xt": 50} is that family with the figures given put in place of its own.
     {"isotropic": true, "E": MPa, "nu": .., "rho": g/cm3, "strength": MPa (optional)} is a part that is not printed:
     the same in every direction, solid, checked against `strength` (largest principal tension) only if it is given."""
     if mat is None: mat = "PETG"
-    if isinstance(mat, str): mat = _materials.material(mat)
-    if mat.get("isotropic") and "Ep" not in mat:
-        X = float(mat.get("strength", math.inf)); mat = dict(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None)
+    if isinstance(mat, str): return _materials.material(mat)
+    if "source" in mat: return mat                                           # from materials.material, or through here already
+    if mat.get("isotropic"):
+        lacks = [k for k in ("E", "nu") if k not in mat]
+        if lacks: raise ValueError(f'material: the "isotropic" dict lacks {_keys(lacks)}. It takes "E" (MPa), "nu", "rho" (g/cm3) and, to have it checked, "strength" (MPa).')
+        if "base" in mat: raise ValueError('material: "base" starts from a printed family, so it cannot go with "isotropic"')
+        X = float(mat.get("strength", math.inf)); return dict(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None, source="the case's own figures")
+    mat = dict(mat); figures = REQUIRED + tuple(k for k, _ in BEAD)
+    if mat.get("rho") is not None:
+        if mat["rho"] < 0.02 and log: log(f'material: "rho": {mat["rho"]:g} is read as g/mm3, the unit before this version ({1000 * mat["rho"]:g} g/cm3). Give "rho" in g/cm3.')
+        if mat["rho"] >= 0.02: mat["rho"] *= 1e-3
+    if "base" in mat:
+        base = mat.pop("base"); odd = [k for k in mat if k not in figures]
+        if not isinstance(base, str): raise ValueError(f'material: "base" takes the name of a family, such as "PETG"; got {json.dumps(base)}')
+        if odd: raise ValueError(f'material: {_keys(odd)} cannot be put over "base": {json.dumps(base)}. The figures that can: {_keys(figures)}.')
+        m = _materials.material(base); return override(m, mat) if mat else m
     missing = [k for k in REQUIRED if k not in mat]
-    if missing: raise ValueError(f"material dict lacks {missing}; build it with materials.material()")
-    return mat
+    if missing: raise ValueError(f'material: the dict lacks {_keys(missing)}. A printed material takes {_keys(REQUIRED)} (MPa, "rho" in g/cm3; the table is in SKILL.md, Materials). '
+                                 'To give only some figures and take the rest from a family, add "base": "PETG" to the dict.')
+    return dict(mat, source="the case's own figures")
 
 
 FORMAT = "LWS4"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
@@ -137,7 +166,7 @@ class Model:
     def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None):
         t0 = time.time(); self.h, self.lo, self.log = h, np.asarray(lo, float), log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
-        self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat)), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
+        self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat), log), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
         self.b, self.mat = self.parts[0]["b"], self.parts[0]["mat"]         # the first part's, for one-part callers
         self.solid = solid; n = np.array(solid.shape); self.n = n; self.sym_y = sym_y; self.pairs = None; self.ubar = self.spring = self.shapes = None
         if shell is not None: self.shell = shell & solid                    # from the slicer's G-code

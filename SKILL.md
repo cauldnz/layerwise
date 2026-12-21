@@ -173,7 +173,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
   freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
-  A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures) and `"print"`
+  A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures: see Materials) and `"print"`
   settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
 - **A fixture** is a part that is there to load or hold the printed parts and is not being designed: a glass panel,
   a board, a pin. `"fixture": true` on a part leaves it out of `mass_g`, strength per gram, the strength check, hot
@@ -286,7 +286,25 @@ the same `h`, and compare.
 `layerwise materials list` shows what works on this machine, and `layerwise materials show PLA` every figure with
 its source. Each result carries `material_source`. There are three levels, best first:
 
-1. **The user's own figures**: `"material": {...}` in the case.
+1. **The user's own figures**: `"material": {...}` in the case, all eight of the first rows below, or
+   `{"base": "PETG", "Xt": 50, "rho": 1.27}`: that family's figures with the ones given put in their place (a
+   datasheet gives two or three, not eight). Only the figures given change: `Zt` and `S` stay the family's and do
+   not follow a new `Xt`. `material_source` then names the family and the figures replaced.
+
+   | key | unit | what it is |
+   |---|---|---|
+   | `Ep` | MPa | stiffness in the layer (a datasheet's X-Y bending modulus) |
+   | `Ez` | MPa | stiffness across the layers (Z bending modulus) |
+   | `nu` | none | Poisson's ratio; 0.38 if unknown |
+   | `Gz_factor` | none | shear stiffness between layers, as a share of `Ez / (2 (1 + nu))`; 0.85 if unknown |
+   | `Xt` | MPa | tensile strength in the layer (X-Y tensile) |
+   | `Zt` | MPa | tensile strength across the layers, as printed (well under a datasheet's Z tensile) |
+   | `S` | MPa | shear strength between layers |
+   | `rho` | g/cm3 | density, as a datasheet gives it (PETG is 1.25, not 0.00125) |
+   | `Ey`, `Yt`, `Sy` | MPa | optional, used only with `"bead": true`: stiffness, tensile and shear strength between neighbouring beads in one layer. Left out, they are `Ez`, `Zt`, `S` |
+
+   Both kinds of dict take density in g/cm3. A printed-material `rho` under 0.02 is read as g/mm3, the unit before
+   this table existed, and the run log says so. `materials show` prints each figure with its unit.
 2. **Measured layer adhesion.** PETG ships: its layer figures are family medians from MyTechFun's tests
    (mytechfun.com), used with his credit. His full results table covers the other families and is for his Patreon
    supporters: the user gets the workbook from https://www.patreon.com/mytechfun and runs
