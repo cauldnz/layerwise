@@ -61,7 +61,7 @@ def resolve_material(mat=None, log=None):
         if odd: raise ValueError(f'material: {_keys(odd)} cannot be put over "base": {json.dumps(base)}. The figures that can: {_keys(figures)}.')
         m = _materials.material(base); return override(m, mat) if mat else m
     missing = [k for k in REQUIRED if k not in mat]
-    if missing: raise ValueError(f'material: the dict lacks {_keys(missing)}. A printed material takes {_keys(REQUIRED)} (MPa, "rho" in g/cm3; the table is in SKILL.md, Materials). '
+    if missing: raise ValueError(f'material: the dict lacks {_keys(missing)}. A printed material takes {_keys(REQUIRED)} (MPa, "rho" in g/cm3; the table is in docs/materials.md). '
                                  'To give only some figures and take the rest from a family, add "base": "PETG" to the dict.')
     return dict(mat, source="the case's own figures")
 

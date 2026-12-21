@@ -28,6 +28,7 @@ def main():
     out = os.path.join(here, "results"); os.makedirs(out, exist_ok=True); quiet = lambda *a: None
     for ex, cf, stl, build, changes in CHECKS:
         d = os.path.join(here, "..", "examples", ex); case = json.load(open(os.path.join(d, cf))); case["build_axis"] = build
+        case.setdefault("slice", False)                                    # the figures below were made on the estimate
         def run(mesh=None):                                                  # the case with one mesh swapped for a changed copy
             c = json.loads(json.dumps(case))
             for q in c.get("parts", [c]): q["mesh"] = os.path.abspath(mesh if mesh and q["mesh"] == stl else os.path.join(d, q["mesh"]))

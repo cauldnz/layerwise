@@ -4,6 +4,9 @@
 CalculiX input, runs it and reads the answers back. `l_bracket_check.py` runs the example L-bracket (printed on its
 side, 100 N on the shelf hole, one wall screw, push-only wall) three ways.
 
+The sections below are dated. Each records the tool as it stood that day, on the wall and infill estimate, so later
+changes (the skip rule beside walls, slicing by default) move some figures; the README and examples give current ones.
+
 ```
 apt install calculix-ccx && pip install gmsh
 python validation/l_bracket_check.py y

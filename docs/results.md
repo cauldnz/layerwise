@@ -1,0 +1,100 @@
+# Reading results.json
+
+`results.json` is a list with one entry per build orientation. Each entry has:
+
+- `print_time_min` and `support_mass_g` (sliced runs only): the slicer's own print time and the plastic it put into
+  supports. The time is for the slicer's default speeds, not a particular printer's, so use it to compare
+  orientations and designs. `compare` lists both.
+- `needs_supports`: on a sliced run, true when the slicer's supports weigh 5% of the part or more
+  (`needs_supports_from: slicer`). Unsliced, from `overhang_area_mm2`, read off the
+  grid: anything with nothing under it within 45 degrees, less spans up to `bridge_mm` (default 10) that have
+  plastic at both ends. 5 mm2 or more sets the flag. The part is always simulated without supports. It is a flag,
+  not a support plan, and it cannot see an overhang smaller than a grid cell. On nine example parts in three
+  orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
+- `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). On an
+  unsliced run a change to one of these may not show; `compare` warns when two runs differ in one.
+- `slice_s`, `solve_s`, `total_s`: seconds this orientation spent in the slicer (0 when the G-code came from the
+  cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
+  sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
+  the cases.
+- `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
+- `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
+  with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.
+- `strength.median.first_failure_N`: predicted static load at first failure. It is read at the 99.8th percentile of
+  the checked elements, so a single sharp corner or grid step does not set the answer; `worst_element_N` is that
+  single worst element, and `elements_past_failure_at_quoted_load` says how many are past the limit at the quoted load.
+- `p25`, `p75`: the same with weak and strong layer adhesion. `tds` uses the filament maker's datasheet, the
+  optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
+- `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
+  `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
+- `weakest_spot_N` and `weakest_spot_at_mm`: the load at which the weakest small place reaches its limit, from the
+  failure index averaged over a ball two cells in radius. `first_failure_N` is a percentile over the whole part and
+  cannot see a weak place only a few cells across; this can. When you thicken a hot spot, this is the number that
+  should rise, and `compare` has a row for it. Use it at one grid size only: it rises as the grid is refined. The
+  summary line prints it when it is under 0.8 of first failure.
+- `first_failure_at`: where the headline comes from, up to three clusters of the elements at its percentile level
+  with each one's share. Each hot spot says `sets_headline` (it lies in one of them) and carries its own `spot_N`.
+  A hot spot with `sets_headline` false will not move first failure when you strengthen it; its `spot_N` will.
+- `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
+  of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
+- `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
+  what each screw has to hold.
+- `sustained_load_N`: one third of the static figure, a rule of thumb for loads left on. Plastic creeps.
+- `buckling_N` below about twice the first-failure load means a member is too slender.
+- `hot_spots`: up to five places working hardest, with position, part and whether layers or plastic govern there. Put
+  material here, or take load away from here.
+- `idle_share_of_shell`: the share of solid plastic working at under a tenth of the peak. High means mass to remove.
+- `smooth_score_N`: a strength score averaged over the whole part. It moves smoothly with small design changes where
+  `first_failure_N` can jump, so use it to tell whether a small change helped. It is not a failure load.
+- `sensitivity`: where to change the part next, on a coarse grid of blocks (about `block_mm`, a sixth of the longest
+  side unless the case sets it; each axis is cut into whole equal blocks, so the result lists three sizes). `add` lists the regions where a gram buys the most: each has its box in mesh coordinates,
+  part, plastic mass, share of the strain energy, `energy_per_mass` (1 = the part's average) and `peak_utilisation`
+  (1 = at the limit at the first-failure load). `remove` lists regions under a quarter on both that hold no support
+  or load: thin or hollow these. The maps draw both, and `sensitivity_build_<axis>.json` has every block. The sums are
+  made twice, the second time with the blocks moved half a block; a region only one of the two finds is listed under
+  `unstable`, not as advice. The place is firm; the box edges and the energy share still depend on the blocks. Plastic in
+  neither list is doing average work: adding there costs mass for little, cutting there costs strength.
+- `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
+  grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
+  under each orientation's summary line, as percentages). This is the noise that matters
+  when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
+  of a design, or give `compare` the two case files and it does. Measure it: do not assume it. On eleven example
+  cases first failure moved 1 to 16% (4% at the middle), and the two worst were parts held or loaded on a thin band
+  of nodes, whose size changes as the grid moves. Sliced runs can move more: 6 to 16% on eight cases, against 3 to 13%
+  unsliced. Without a measured figure `compare` says "not judged" for the grid's numbers and gives no verdict on them.
+  Not yet for a sliced assembly: use `--grid-spread` there.
+- `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
+  between two grid sizes, a cautious floor that `compare` uses when there is no `grid_shift`.
+- How `compare` judges mass: from G-code (`mass_source: gcode` on both) it is exact to 0.5%. From the grid at one
+  `h`, B is called lighter when both its grid mass and its CAD volume went down, whatever the noise figure says, and
+  "lighter with strength within noise" is reported as better per gram.
+- `contact`: how many face pairs ended up touching, and the force across them.
+
+The numbers are for ranking designs and finding the next change, not for rating a part. Change one thing, rerun at
+the same `h`, and compare.
+
+## The pictures
+
+**`setup.png`** (written by every run, and by `--dry-run` alone) shows where each support and load landed, before
+anything is solved. Each group has its own colour and name. Fixed supports are squares. Push-only supports are crosses,
+with an arrow for the way they push. Springs are diamonds. Each force is an arrow with its head at the centre of the
+patch it is spread over, its newtons written beside the part on a thin line. Filled marks are on the near side of the
+part, hollow ones on the far side. A mark drawn as an outline round another is a second group on the same nodes, such
+as a sliding stop on a push-only seat. A `keep` region is a grey outline. A load on a face you did not mean, an
+underside or a side face, shows up here.
+
+**`map_build_<axis>.png`** colours the part by how hard it is working, one panel for along the layers and one for
+between them. Each entry in `hot_spots` is ringed and numbered, on the panel for the way it fails, and listed under the
+picture with its `spot_N` and whether it sets first failure. Spots one behind another in the view share a ring. A
+diamond marks `weakest_spot_at_mm`. Boxes tagged `add` are where to add plastic, `remove` where plastic is doing little.
+Check the red is where the part is thin or the layers are being pulled apart, not at a support.
+
+**`view_build_<axis>.html`** is the same result in 3D, in one file that opens in any browser. Drag to turn it, pinch
+or scroll to zoom, and use the slider to cut it open along x, y or z. It carries the same marks, with each support's
+force at the first-failure load. Give it to the user when they want to look for themselves.
+
+## When a run stops
+
+A key the case file does not know, a value it cannot use, or a mesh that is not there stops the run with one line on
+stderr starting `layerwise:`, saying which field, what it got and what it takes, and exit code 1. `--debug` adds the
+Python traceback. A second run into the same results folder overwrites the first.
