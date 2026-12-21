@@ -77,7 +77,8 @@ of filament. His full results table is for his [Patreon](https://www.patreon.com
 you have it, `layerwise materials import <workbook.xlsx>` brings in measured layer figures for the other filaments on
 your machine. The absolute PETG numbers are from Bambu Lab's PETG Basic datasheet.
 
-PLA, PLA-CF, PETG-CF, ABS, ASA, PC and PAHT-CF also work without the table, on Bambu Lab's datasheets, with the across-layer strength marked down by
+PLA, PLA-CF, PETG-CF, ABS, ASA, PC and PAHT-CF also work without the table, on Bambu Lab's datasheets, as do PCTG (Essentium's sheet) and
+NYLON (Polymaker PolyMide CoPA, dry), with the across-layer strength marked down by
 as much as PETG prints fall short of PETG's own sheet. That is an assumption, stated wherever the numbers appear.
 
 MIT licence.

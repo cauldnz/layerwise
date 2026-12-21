@@ -27,7 +27,7 @@ LOCAL = os.path.join(os.environ.get("LAYERWISE_HOME", os.path.join(os.path.expan
 AGG = LOCAL if os.path.exists(LOCAL) else SHIPPED
 MYTECHFUN = "MyTechFun family aggregate (mytechfun.com; full table for Patreon supporters)"
 
-# Datasheets opened 2026-12-20. Bending modulus is used for Ep/Ez (our parts bend), X-Y tensile for Xt.
+# Datasheets opened 2026-12-20 (PCTG and nylon 2026-12-21). Bending modulus is used for Ep/Ez (our parts bend), X-Y tensile for Xt.
 TDS = {
     "Bambu PETG Basic": dict(family="PETG", Ep=1790.0, Ez=1580.0, Xt=48.0, Zt=39.0, rho=1.25e-3, hdt_045=69.0, hdt_18=65.0,
                              src="Bambu PETG Basic TDS V2.0 (additive-x.com/shop/mpattachments/file/viewonline/id/580/product_id/2330)"),
@@ -46,6 +46,12 @@ TDS = {
                      src="Bambu PC TDS V2.0, dry (additive-x.com/shop/mpattachments/file/viewonline/id/591/product_id/2340)"),
     "Bambu PAHT-CF": dict(family="PAHT-CF", Ep=4120.0, Ez=1680.0, Xt=88.0, Zt=64.0, rho=1.06e-3, hdt_045=194.0, hdt_18=170.0,
                           src="Bambu PAHT-CF TDS V2.0, dry state: nylon takes up water and softens (cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PAHT-CF_Technical_Data_Sheet.pdf)"),
+    # No Bambu PCTG. The sheet does not define ZX; taken as upright (pulled across the layers). Its HDT pair is the resin maker's, not printed bars.
+    "Essentium PCTG": dict(family="PCTG", Ep=1780.0, Ez=1720.0, Xt=44.0, Zt=45.0, rho=1.23e-3, hdt_045=76.0, hdt_18=64.0,
+                           src="Essentium PCTG TDS V1.0, 2020-04-27, XY and ZX columns (nexa3d.com/wp-content/uploads/2024/07/TDS-Essentium-PCTG.pdf)"),
+    # Plain nylon: Bambu sells none. The sheet gives no Z bending modulus, so both moduli are its Young's moduli (bending X-Y is 2510). Wet (6.16% water): 724 / 660, Xt 34.3, Zt 13.7.
+    "Polymaker PolyMide CoPA": dict(family="NYLON", Ep=2703.0, Ez=2209.0, Xt=78.0, Zt=45.8, rho=1.12e-3, hdt_045=111.0, hdt_18=70.0,
+                                    src="Polymaker PolyMide CoPA TDS V5.5, dry state, Young's moduli: nylon takes up water and softens (polymaker.com/wp-content/uploads/lana-downloads/TDS_Polymaker_PolyMide-CoPA_V5.5_2026-01-06_EN.pdf)"),
 }
 DEFAULT_TDS = {t["family"]: name for name, t in TDS.items()}
 

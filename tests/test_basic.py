@@ -8,7 +8,7 @@ def test_petg_card():
 
 def test_other_materials_need_unlock():
     if len(materials._table()) > 1: pytest.skip("local MyTechFun table present")
-    with pytest.raises(ValueError, match="Patreon"): materials.material("NYLON")
+    with pytest.raises(ValueError, match="Patreon"): materials.material("TPU")
 
 def test_datasheet_families_work_without_the_table(tmp_path):
     """Issue #24: PLA, the commonest filament, hit a wall on a fresh install."""
@@ -16,7 +16,7 @@ def test_datasheet_families_work_without_the_table(tmp_path):
     from layerwise import case as C, compare as X
     z = [materials.material("PLA", level=l)["Zt"] for l in ("p25", "median", "p75", "tds")]; m = materials.material("PLA"); petg = materials.material("PETG")
     assert z == sorted(z) and z[3] == 35.0 and m["Xt"] == 39.0 and m["Ep"] == 2750.0 and m["source"] == "datasheet (Bambu PLA Basic)" and "ASSUMED" in m["provenance"]["Zt"] and "Patreon" in m["warnings"][0]
-    assert z[1] / 35.0 == pytest.approx(petg["Zt"] / 39.0, rel=1e-6) and materials.available() == (["PETG"], ["ABS", "ASA", "PAHT-CF", "PC", "PETG-CF", "PLA", "PLA-CF"])      # marked down as far as PETG falls short of its own sheet
+    assert z[1] / 35.0 == pytest.approx(petg["Zt"] / 39.0, rel=1e-6) and materials.available() == (["PETG"], ["ABS", "ASA", "NYLON", "PAHT-CF", "PC", "PCTG", "PETG-CF", "PLA", "PLA-CF"])      # marked down as far as PETG falls short of its own sheet
     said = []; a = C.run(_box_case(tmp_path, material="PLA"), str(tmp_path), log=lambda *x: said.append(" ".join(map(str, x))))[0]; b = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *x: None)[0]
     assert a["material_source"].startswith("datasheet") and "shipped PETG row" in b["material_source"] and any("datasheet figures only" in s for s in said)
     for q in (a, b): q.pop("_fields")
