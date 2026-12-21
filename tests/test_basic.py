@@ -607,6 +607,16 @@ def test_j_hook_on_a_bar(tmp_path):
     r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; g = {q["name"]: q for q in r["groups"]}
     assert r["reactions_N"]["bar"][1] == pytest.approx(60.0, abs=0.1) and g["bar"]["box_mm"][0][1] >= 46.5 and g["pull"]["box_mm"][1][1] <= 0 + 3.01 and r["first_failure_N"] > 0   # bears on the top of the bend, pulled at the shank's end
 
+def test_example_cases_are_well_formed():
+    """Every case file in examples passes the key check, bare and expanded, and the README names every folder (where each model came from)."""
+    import glob
+    from layerwise import case as C, library
+    ex = os.path.join(os.path.dirname(__file__), "..", "examples"); readme = open(os.path.join(ex, "README.md")).read(); files = sorted(glob.glob(os.path.join(ex, "*", "case*.json")))
+    for f in files:
+        c = json.load(open(f)); top = {k: v for k, v in c.items() if k != "load_cases"}
+        for lc in c.get("load_cases", [{}]): s = {**top, **{k: v for k, v in lc.items() if k != "name"}}; C.check_keys(s); C.check_keys(library.expand(s, os.path.dirname(f)))
+    assert len(files) >= 15 and all(f"`{d}" in readme for d in os.listdir(ex) if os.path.isdir(os.path.join(ex, d)))
+
 def test_overlapping_bodies_and_cavities_voxelise_right():
     """Issue #53: two closed bodies that overlap read as a hole where they met (the spool holder's grid was 11% short)."""
     import trimesh

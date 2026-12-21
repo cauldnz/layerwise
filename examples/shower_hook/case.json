@@ -1,0 +1,13 @@
+{
+  "mesh": "shower_hook.stl",
+  "h": 0.8,
+  "build_axis": "all",
+  "material": "PETG",
+  "print": {"walls": 4, "line": 0.42, "top": 5, "bottom": 3, "layer": 0.2, "infill": 0.25},
+  "load_cases": [
+    {"name": "down", "load_case": {"type": "over_edge_hook", "down": "-y", "across": "x", "panel": [3.5, 14.1], "seat": 53.0, "cradle": [27, 35]}},
+    {"name": "tug", "load_case": {"type": "over_edge_hook", "down": "-y", "across": "x", "panel": [3.5, 14.1], "seat": 53.0, "cradle": [27, 35], "tug": 45}}
+  ],
+  "keep": [{"box": {"min": [42, 28, -1], "max": [49, 47, 17]}}, {"box": {"min": [-1, 32, -1], "max": [3.5, 52, 17]}}],
+  "view": "z"
+}
