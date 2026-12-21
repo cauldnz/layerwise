@@ -146,7 +146,7 @@ def as_sliced(mesh, path, h, b="z", on_bed=True):
     selectors and results stay in mesh coordinates. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
     g = G.read(path, h); _, shell, fill = G.as_sliced(g); bead, share = G.bead_bins(g, shell); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
     lo = np.array([lo[0] - 0.04, lo[1] - 0.04, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
-    solid = voxelise(m, h, lo, g["n"])[0]; core = solid & ~shell; f = float(fill[core].mean()) if core.any() else 1.0
+    solid = voxelise(m, h, lo, g["n"])[0]; f = G.infill_fill(g, solid & ~shell)
     return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
                 plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
@@ -163,7 +163,7 @@ def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
         g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
         glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
         k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
-        shell[tuple(idx.T)] = sh[k]; core = ~sh[k]; f = float(fill[k][core].mean()) if core.any() else 1.0
+        shell[tuple(idx.T)] = sh[k]; own_core = np.zeros(sh.shape, bool); own_core[k] = ~sh[k]; f = G.infill_fill(g, own_core)
         out[i] = dict(infill=round(f, 3), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
         log(f"  {names[i]}, built along {b}, G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}, {out[i]['mass_g']:.2f} g")
     return shell, out, ts
@@ -212,8 +212,9 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False)   # the mesh must sit as it was sliced (z up)
         elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}")); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True)
         if sliced:
-            solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
-            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, measured infill fill {f:.2f}, {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
+            solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; asked = float(pr["infill"]); pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
+            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, infill fill {f:.2f} measured ({asked:.2f} asked), {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
+            if "gcode" not in case and abs(f - asked) > 0.1: log(f"  WARNING: the G-code's infill is {f:.2f} full where the case asked for {asked:.2f}; the model uses the measured figure")
         parts = [dict(build=AX[q.get("build_axis", b)], mat=material(q.get("material", mat)), pr=print_settings(q["print"], pr) if "print" in q else pr) for q in own] or None
         psl = None
         if want and own:                                                     # an assembly: each printed part sliced on its own

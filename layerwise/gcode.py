@@ -30,6 +30,13 @@ def as_sliced(g, shell_at=0.5):
     cell = g["h"] ** 3; dense = (g["wall"] + g["skin"]) / cell; fill = np.clip((g["wall"] + g["skin"] + g["infill"]) / cell, 0, 1)
     return fill > 0.02, dense >= shell_at, fill
 
+def infill_fill(g, core):
+    """The sparse infill's own fill: infill plastic over cell volume, in core cells that hold no wall or skin. Cells that
+    straddle the inner wall are left out; counting them made the figure grow with the grid size (issue 82)."""
+    cell = g["h"] ** 3; pure = core & ((g["wall"] + g["skin"]) / cell < 0.02)
+    if pure.sum() >= 20: return float((g["infill"][pure] / cell).mean())
+    return float(np.clip((g["wall"] + g["skin"] + g["infill"])[core] / cell, 0, 1).mean()) if core.any() else 1.0   # too thin to have such cells: every core cell, as before
+
 def bead_bins(g, shell, aligned_at=0.8):
     """Per cell: the bead direction bin (fea.BINS over 180 degrees, as the slicer sees it), or -1 where the cell is not
     shell or its plastic has no one direction. Alignment is |volume-weighted mean of (cos 2a, sin 2a)|: 1 when every
