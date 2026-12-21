@@ -235,6 +235,14 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
 - `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
   `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
+- `weakest_spot_N` and `weakest_spot_at_mm`: the load at which the weakest small place reaches its limit, from the
+  failure index averaged over a ball two cells in radius. `first_failure_N` is a percentile over the whole part and
+  cannot see a weak place only a few cells across; this can. When you thicken a hot spot, this is the number that
+  should rise, and `compare` has a row for it. Use it at one grid size only: it rises as the grid is refined. The
+  summary line prints it when it is under 0.8 of first failure.
+- `first_failure_at`: where the headline comes from, up to three clusters of the elements at its percentile level
+  with each one's share. Each hot spot says `sets_headline` (it lies in one of them) and carries its own `spot_N`.
+  A hot spot with `sets_headline` false will not move first failure when you strengthen it; its `spot_N` will.
 - `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
   of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
 - `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see

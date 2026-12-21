@@ -8,13 +8,13 @@ import json, os, numpy as np
 
 # metric, label, +1 if higher is better, default noise. The defaults are the example L-bracket's largest spread over its three build orientations
 # between 1.0 and 1.25 mm grids, rounded up (validation/README.md); buckling was not measured and is assumed.
-METRICS = [("mass_g", "mass, g", -1, 0.25), ("first_failure_N", "first failure, N", 1, 0.10), ("smooth_score_N", "smooth score, N", 1, 0.05),
+METRICS = [("mass_g", "mass, g", -1, 0.25), ("first_failure_N", "first failure, N", 1, 0.10), ("weakest_spot_N", "weakest spot, N", 1, 0.10), ("smooth_score_N", "smooth score, N", 1, 0.10),
            ("sag_mm", "sag, mm", -1, 0.10), ("strength_to_weight_N_per_g", "strength/weight, N/g", 1, 0.20), ("buckling_N", "buckling, N", 1, 0.10),
            ("print_time_min", "print time, min", -1, 0.01), ("support_mass_g", "supports, g", -1, 0.01)]             # the last two come from the slicer, not the grid
 DEFAULT = {k: d for k, _, _, d in METRICS}
 
 def metrics(r):
-    m = dict(mass_g=r["mass_g"], first_failure_N=r["strength"]["median"]["first_failure_N"], smooth_score_N=r["smooth_score_N"],
+    m = dict(mass_g=r["mass_g"], first_failure_N=r["strength"]["median"]["first_failure_N"], weakest_spot_N=r.get("weakest_spot_N"), smooth_score_N=r["smooth_score_N"],
              sag_mm=r.get("sag_mm", r.get("deflection_mm_at_applied_load")), strength_to_weight_N_per_g=r["strength_to_weight_N_per_g"], buckling_N=r.get("buckling_N"),
              print_time_min=r.get("print_time_min"), support_mass_g=r.get("support_mass_g"))
     return {k: v for k, v in m.items() if isinstance(v, (int, float))}

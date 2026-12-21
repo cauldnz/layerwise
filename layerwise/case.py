@@ -5,6 +5,7 @@ A case names the mesh, how it sits on the printer (build_axis, in mesh coordinat
 coordinates: plane, box, cylinder, or all-of a list. "slice": true has a slicer make the print for each build axis
 (slicer.py). The result is a prediction, not a rating."""
 import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
+import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
@@ -134,6 +135,22 @@ def first_failure(r, ok, P, pct=99.8):
     a = np.percentile(fin[fin > 0], pct) if (fin > 0).any() else 0.0; b = np.percentile(fil[fil > 0], pct) if (fil > 0).any() else 0.0
     worst = max(float(fin.max()), float(fil.max()), 1e-12)
     return dict(first_failure_N=round(P / max(a, b, 1e-12), 1), governs="between layers" if b >= a else "in-layer", worst_element_N=round(P / worst, 1))
+
+def spots(M, r, ok, P, h, pct=99.8):
+    """Two things first_failure cannot say (issue 74). Where the headline comes from: the clusters of elements at or above
+    its percentile level. And how strong the weakest small place is: the failure index averaged over a ball two cells in
+    radius (1.5 mm at most), which a notch only a few cells across can move though the percentile cannot see it. That
+    local figure is steadier than the single worst element, and it is for comparing versions at one grid size: it rises
+    as the grid is refined, as any peak does. Returns (index of the weakest spot's element, its load, the local field, clusters)."""
+    ei, ej, ek = M.eijk; n = M.solid.shape; R = min(2 * h, 1.5); k = int(np.ceil(R / h)); g = np.mgrid[-k:k + 1, -k:k + 1, -k:k + 1]; K = ((g ** 2).sum(0) * h * h <= R * R + 1e-9).astype(float)
+    W = np.zeros(n); W[ei, ej, ek] = ok; den = np.maximum(ndi.convolve(W, K, mode="constant"), 1.0); loc = np.zeros(len(ei)); raw = np.maximum(r["fi_in"], r["fi_il"])
+    for key in ("fi_in", "fi_il"):
+        A = np.zeros(n); A[ei, ej, ek] = np.where(ok, r[key], 0.0); loc = np.maximum(loc, (ndi.convolve(A, K, mode="constant") / den)[ei, ej, ek])
+    loc = np.where(ok, loc, 0.0); e = int(np.argmax(loc)); level = P / max(first_failure(r, ok, P, pct)["first_failure_N"], 1e-12)
+    top = np.zeros(n, bool); top[ei, ej, ek] = ok & (raw >= level); lab, m = ndi.label(top, structure=np.ones((3, 3, 3))); size = np.bincount(lab.ravel())[1:]; cl = []
+    for i in np.argsort(-size)[:3]:
+        w = lab[ei, ej, ek] == i + 1; cl.append(dict(at_mm=[round(float(v), 1) for v in M.ec[w].mean(0)], share=round(float(size[i] / max(size.sum(), 1)), 2)))
+    return e, round(P / max(float(loc[e]), 1e-12), 1), loc, cl
 
 def print_settings(cp, base=None):
     """The case's (or a part's) slicer settings over the defaults; infill stiffness from its density unless given."""
@@ -321,11 +338,14 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             res["modal"] = dict(frequencies_Hz=[round(float(f), 2) for f in hz], motion_share_xyz=[[round(float(v), 2) for v in k / k.sum()] for k in ke], mass_kg=round(float(modal[0][::3].sum() * 1e3), 4))
         # for the next design step: where it is working hardest, and how much plastic is doing almost nothing
         work = np.where(ok, np.maximum(r["fi_in"], r["fi_il"]), 0.0); res["hot_spots"] = []; left = work.copy(); top = float(work.max()) or 1.0
+        ew, res["weakest_spot_N"], loc, res["first_failure_at"] = spots(M, r, ok, P, h); res["weakest_spot_at_mm"] = [round(float(v), 1) for v in M.ec[ew]]
         for _ in range(5):
             e = int(np.argmax(left))
             if left[e] < 0.5 * top: break
-            res["hot_spots"].append(dict(at_mm=[round(float(v), 1) for v in M.ec[e]], part=names[int(M.ebody[e])], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer", share_of_peak=round(float(left[e] / top), 2)))
-            left[np.linalg.norm(M.ec - M.ec[e], axis=1) < max(5.0, 4 * h)] = 0
+            around = np.linalg.norm(M.ec - M.ec[e], axis=1) < max(5.0, 4 * h)
+            res["hot_spots"].append(dict(at_mm=[round(float(v), 1) for v in M.ec[e]], part=names[int(M.ebody[e])], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer", share_of_peak=round(float(left[e] / top), 2),
+                                         spot_N=round(P / max(float(loc[around].max()), 1e-12), 1), sets_headline=any(np.linalg.norm(np.array(q["at_mm"]) - M.ec[e]) < max(5.0, 4 * h) for q in res["first_failure_at"])))
+            left[around] = 0
         shell_ok = ok; idle = shell_ok & (work < 0.1 * np.percentile(work[shell_ok], 99.8)) if shell_ok.any() else shell_ok
         res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
         p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)

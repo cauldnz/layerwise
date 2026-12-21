@@ -15,6 +15,12 @@ def each_case(case, base, absolute=False):
         if absolute and "gcode" in sub: sub["gcode"] = os.path.abspath(os.path.join(base, sub["gcode"]))
         yield nm, sub
 
+def weak(r):
+    """Said only when one small place is well below the headline: the headline is a percentile and cannot see a place that small."""
+    w, ff = r.get("weakest_spot_N"), r["strength"]["median"]["first_failure_N"]
+    if not w or w >= 0.8 * ff: return ""
+    return f"; weakest spot {w} N at {r['weakest_spot_at_mm']}" + (" (BELOW the applied load)" if w < r["applied_load_N"] else "")
+
 def headline(r):
     """What every summary line starts with: the orientation, whether it was sliced, whether it needs supports."""
     sup = (format(r["support_mass_g"], "g") + " g of them" if r.get("needs_supports_from") == "slicer" else format(r["overhang_area_mm2"], "g") + " mm2 of overhang") if r.get("needs_supports") else ""
@@ -141,7 +147,7 @@ def call(argv=None):
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in res:
         s = r["strength"]
-        if not a.no_summary: print(f"{headline(r)}, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, {r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + tail(r))
+        if not a.no_summary: print(f"{headline(r)}, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, {r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + weak(r) + tail(r))
         elif "warning" in r.get("excluded_peak", {}): log("  WARNING: " + r["excluded_peak"]["warning"])   # one of several load cases: said here, and again under the summary if this case governs
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0
