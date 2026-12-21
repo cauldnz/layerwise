@@ -894,3 +894,40 @@ def test_compare_does_not_extrapolate_through_a_gap():
     assert "not judged: extrapolation across a gap" in report
     assert "not judged: use the same load" in report
     assert "A is better on sag" in compare.compare([a], [dict(b, applied_load_N=100)])
+
+def _screw_plate(mod):
+    """The screw plate example at a coarse grid, with or without its modifier."""
+    import subprocess, sys
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "screw_plate")
+    if not os.path.exists(os.path.join(here, "plate.stl")): subprocess.run([sys.executable, os.path.join(here, "make_stl.py")], check=True, capture_output=True)
+    c = json.load(open(os.path.join(here, "case_modifier.json" if mod else "case.json"))); c["h"] = 1.0
+    return c, here
+
+def test_a_modifier_adds_walls_and_infill_on_the_estimate():
+    """A modifier round the screw hole makes the plastic there solid on the estimate: heavier, stiffer, stronger."""
+    from layerwise import case as C
+    plain = C.run(*_screw_plate(False), log=lambda *a: None)[0]; mod = C.run(*_screw_plate(True), log=lambda *a: None)[0]
+    assert mod["modifiers"][0]["cells"] > 0 and mod["modifiers"][0]["applied"] == "on the estimate"
+    assert mod["mass_g"] > plain["mass_g"] and mod["sag_mm"] < plain["sag_mm"] and mod["first_failure_N"] > plain["first_failure_N"]
+
+def test_a_bad_modifier_is_named():
+    from layerwise import case as C
+    c, here = _screw_plate(True)
+    for bad, says in (({"cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7}}, '"print"'), ({"box": {"min": [0, 0, 0], "max": [1, 1, 1]}, "cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7}, "print": {"walls": 6}}, "one shape"),
+                      ({"cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7}, "print": {"infill": 100}}, "fraction"), ({"part": "nope", "cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7}, "print": {"walls": 6}}, "no part"),
+                      ({"cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7}, "print": {"wals": 6}}, "did you mean")):
+        with pytest.raises(ValueError, match=says): C.run(dict(c, modifiers=[bad]), here, log=lambda *a: None, dry_run=True)
+
+@pytest.mark.slicer
+def test_a_modifier_reaches_the_slicer():
+    """Sliced, the modifier goes to the slicer as a modifier volume: the G-code has more plastic round the hole."""
+    from layerwise import slicer, gcode as G, modifiers as MOD
+    import trimesh
+    if not slicer.find() or "prusa" in os.path.basename(slicer.find()).lower(): pytest.skip("needs Bambu Studio or Orca")
+    c, here = _screw_plate(True); m = trimesh.load(os.path.join(here, "plate.stl")); q = c["modifiers"][0]
+    pr = dict(walls=3, line=0.45, top=4, bottom=4, layer=0.2, infill=0.15); ring = []
+    for mods in ([], [(MOD.mesh(q, m.bounds), q["print"])]):
+        g = G.read(slicer.gcode(m, "z", pr, 1.27, "PETG", modifiers=mods), 0.5); lo = np.array(g["lo"]); n = g["wall"].shape
+        xy = lo[:2] + (np.indices(n[:2]).reshape(2, -1).T + 0.5) * 0.5; r = np.linalg.norm(xy - xy.mean(0), axis=1).reshape(n[:2])   # the plate is square, so its middle is the hole
+        ring.append(float((g["wall"] + g["skin"])[(r > 2.6) & (r < 6.4)].sum()))
+    assert ring[1] > 1.5 * ring[0]

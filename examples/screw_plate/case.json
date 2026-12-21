@@ -1,0 +1,19 @@
+{
+ "parts": [
+  {"name": "plate", "mesh": "plate.stl"},
+  {"name": "screw", "mesh": "screw.stl", "material": {"isotropic": true, "E": 200000, "nu": 0.3, "rho": 7.85}, "fixture": true}
+ ],
+ "h": 0.5,
+ "build_axis": "z",
+ "material": "PETG",
+ "print": {"walls": 3, "line": 0.45, "top": 4, "bottom": 4, "layer": 0.2, "infill": 0.15},
+ "contact": {"clearance": 0.0},
+ "supports": [
+  {"name": "screw in the wall", "type": "fixed", "where": {"all": [{"part": "screw"}, {"box": {"min": [-5, -5, -9], "max": [5, 5, -3]}}]}},
+  {"name": "wall", "type": "push_only", "where": {"all": [{"part": "plate"}, {"plane": {"axis": "z", "at": 0}}]}}
+ ],
+ "loads": [
+  {"name": "pull", "force": [0, 0, 100], "where": {"all": [{"part": "plate"}, {"plane": {"axis": "z", "at": "max"}}]}}
+ ],
+ "view": "y"
+}
