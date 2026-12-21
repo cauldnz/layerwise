@@ -139,7 +139,7 @@ def over_edge_hook(P, lc, F):
     sup = [{"name": "panel edge", "type": "push_only", "pushes": against(d), "where": edge},
            {"name": "panel face 1", "type": "push_only", "pushes": "-" + lc["across"], "where": {"plane": {"axis": lc["across"], "at": a0}, "box": deep, "surface": True}},
            {"name": "panel face 2", "type": "push_only", "pushes": "+" + lc["across"], "where": {"plane": {"axis": lc["across"], "at": a1}, "box": deep, "surface": True}},
-           {"name": "along the edge", "type": "fixed", "dofs": third, "where": edge}]
+           {"name": "along the edge", "type": "fixed", "dofs": third, "exclude": False, "where": edge}]   # only stops it sliding along the edge: no rigid patch to hide
     c0, c1 = sorted(float(v) for v in lc["cradle"]); t = math.radians(float(lc.get("tug", 0.0))); out = 1.0 if 0.5 * (c0 + c1) > 0.5 * (a0 + a1) else -1.0
     f = [0.0, 0.0, 0.0]; f[da] = s * F * math.cos(t); f[ax] = out * F * math.sin(t)
     return sup, [{"name": "load on the cradle", "force": [round(v, 6) for v in f], "where": sits_on(P.box(**{"xyz"[ax]: (c0, c1)}), d)}]
@@ -161,5 +161,4 @@ def expand(case, base="."):
     sup, loads = fn(Part(case, base), lc, float(lc.get("force", 100.0))); out = {k: v for k, v in case.items() if k != "load_case"}
     out["supports"] = sup + case.get("supports", []); out["loads"] = loads + case.get("loads", [])
     if kind == "foot": out.setdefault("buckling", True)
-    if kind == "over_edge_hook": out.setdefault("exclude_bearing_only", True)   # most of each slot face lifts off, and the weak place is beside it
     return out

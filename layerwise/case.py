@@ -16,7 +16,7 @@ SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermos
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
                  "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
-        "support": {"name", "type", "where", "dofs", "pushes", "k"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
+        "support": {"name", "type", "where", "dofs", "pushes", "k", "exclude"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
 
 def check_keys(case):
@@ -192,9 +192,9 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if psl: M.part_mass = [s["mass_g"] if s else g for s, g in zip(psl, M.part_mass)]; M.mass = sum(M.part_mass)   # the sliced parts weigh what the slicer laid down
         M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
-        fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
+        fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); pmarks = np.zeros(M.nn, bool); bearing_only = bool(case.get("exclude_bearing_only", True)); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
-            m = select(M, s["where"]); marks |= m & (s["type"] != "push_only" or not case.get("exclude_bearing_only"))
+            m = select(M, s["where"]); marks |= m & (s["type"] != "push_only" or not bearing_only) & bool(s.get("exclude", True))
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
             if s["type"] == "fixed": shown.append(placement(M, m, dict(name=s.get("name", f"fixed {len(groups) + 1}"), kind="fixed", holds=s.get("dofs", "xyz")))); fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
@@ -238,8 +238,12 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         r = M.indices(u); applied = total; took = [np.array([M.R[q].sum() if len(q) else 0.0 for q in (dl[ax.index(d)] if d in ax else [] for d in "xyz")]) for _, dl, ax in groups[-len(moved):]] if moved else []
         if moved and not total.any(): total = max(took, key=np.linalg.norm)   # driven by displacement alone: the load is the force the largest one takes
         P = float(np.linalg.norm(total))
-        if contact is not None and case.get("exclude_bearing_only"): marks[contact[0][M.act[contact[0]]] // 3] = True    # skip only beside the nodes that ended up bearing: plastic beside the part of a push-only support that lifted off is checked
+        # What is left out of the strength check (issue 43). Beside a fixed patch or a load: everything within exclude_radius, since a rigid patch
+        # makes the stress there unreal. Beside a push-only support: only the one layer of elements touching nodes that ended up bearing. Where the
+        # part has lifted off (the back of a bracket above its screw) the plastic is checked: that is where a screwed bracket starts to go.
+        if contact is not None and bearing_only: pmarks[contact[0][M.act[contact[0]]] // 3] = True
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
+        if pmarks.any(): near |= cKDTree(M.X[pmarks]).query(M.ec, distance_upper_bound=h)[0] < np.inf
         fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed
         ok = M.isshell & ~near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt); dirn = total / max(P, 1e-12)
         printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
@@ -301,7 +305,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] != "keep"), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))
             res["excluded_peak"] = dict(utilisation=round(float(wk[e] * med["first_failure_N"] / max(P, 1e-12)), 2), at_mm=[round(float(v), 1) for v in M.ec[e]], beside=beside["name"], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer")
             if res["excluded_peak"]["utilisation"] > 1.2 and beside["kind"] == "push_only":      # beside a screw or a clamp the peak is the rigid support's own doing; beside a bearing surface it may be real
-                res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the {ex:g} mm zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
+                res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
                                                    "If that support or load bears on the part over an area in real life, the weak place may be there and the quoted load too high.")
                 log("  WARNING: " + res["excluded_peak"]["warning"])
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)

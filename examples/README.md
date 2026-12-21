@@ -44,8 +44,8 @@ load ratings.
 
 | Case | Setup | Predicted first failure |
 |---|---|---|
-| `shelf_bracket/case.json` | 3 walls, 20 % infill, on its side as sliced, two wall screws, 100 N hung from the outer shelf hole, 1.5 mm grid | 945 N, in-layer, 64.9 g (listing: 65 g) |
-| `handle/case.json` | 4 walls, 35 % infill, two screws into a door, pulled at mid-grip, 1 mm grid | 1288 N lying on its side (x up), 1051 N as sliced (z up), 748 N on end (y up) |
+| `shelf_bracket/case.json` | 3 walls, 20 % infill, on its side as sliced, two wall screws, 100 N hung from the outer shelf hole, 1.5 mm grid | 477 N, in-layer, 64.9 g (listing: 65 g) |
+| `handle/case.json` | 4 walls, 35 % infill, two screws into a door, pulled at mid-grip, 1 mm grid | 1299 N lying on its side (x up), 1057 N as sliced (z up), 755 N on end (y up) |
 
 The carabiner body is here for single-part checks only: the tool
 does not model the gate or the pin.
@@ -83,10 +83,10 @@ profiles. Same warning as above: our predictions, not load ratings.
 | `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 21.8 N, in-layer |
 | `tyre_lever/case.json` | `lever`: hook end held over 12 mm, 50 N sideways at the handle end, 0.75 mm grid. It bends about 20 mm at 50 N, more than a linear model is good for, so use it to compare orientations only | 76 N flat as printed (z up), 57 N (x up), 38 N on end (y up) |
 | `riser/case.json` | `foot`: 1000 N pressed on top, 1.5 mm grid, 15 % infill | 76.9 kN, between layers; buckling 98.5 kN |
-| `shelf_bracket/case_library.json` | `shelf_bracket`: same part and settings as `case.json`, load 140 mm out | 914 N, in-layer (hand-written case: 945 N) |
-| `handle/case_library.json` | `pull_handle`: same part and settings as `case.json`, as sliced | 1063 N, between layers (hand-written case: 1051 N) |
+| `shelf_bracket/case_library.json` | `shelf_bracket`: same part and settings as `case.json`, load 140 mm out | 489 N, in-layer (hand-written case: 477 N) |
+| `handle/case_library.json` | `pull_handle`: same part and settings as `case.json`, as sliced | 1070 N, between layers (hand-written case: 1057 N) |
 | `bungee_hook/case.json` | `j_hook`: hung on a 23 mm bar, 150 N on the collar's back face where the knot bears, 6 walls, 50 % infill, 0.75 mm grid. `keep` marks the tongue and the hook's return arm and tip | 485 N flat as printed (z up), in-layer; 355 N (x up) and 280 N (y up), between layers, both needing supports |
-| `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 387 N tug, 708 N down, in-layer. x up: 311 and 648 N. y up: 184 and 361 N, between layers. x and y need supports |
+| `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 228 N tug, 640 N down, in-layer. x up: 179 and 561 N. y up: 147 and 317 N, between layers. x and y need supports |
 
 The shower hook's figures read high. The run warns that the hardest-worked plastic is in the zone skipped beside the
 panel (1.4 to 3.1 times the reported limit), and the same hook resting on a glass block by contact gave 283 N tugged and

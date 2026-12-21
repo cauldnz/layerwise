@@ -308,18 +308,35 @@ being skipped, though most of each face had lifted off. With `"exclude_bearing_o
 turns on, the skipped zone round a push-only support covers only the nodes that end up bearing, and the hot spot is
 at the slot corner (14.8, 50.0), where the contact run put it.
 
-That setting is off everywhere else. Turned on for the examples that have a screw and a push-only wall, it uncovers
-the plastic just outside each screw's own skipped zone, where the rigid screw patch still raises the stress:
+**The skipped zone, settled (issue #43, 2026-12-21).** That rule is now the default everywhere, and tighter: beside
+a push-only support only the one layer of cells touching bearing nodes is skipped; fixed patches and loads keep
+2.5 mm. The old default skipped 2.5 mm beside the whole push-only face, which on a bracket is the whole back face
+(35% of the L-bracket's shell, 21% of the shelf bracket's), including the stretch above the screw that has lifted off
+the wall and is the stretched side of the bend. Checked against a steel screw modelled as its own part and bearing
+by contact, where nothing needs skipping:
 
-| Example | default | `exclude_bearing_only` |
+| Part | old default | now | steel screw by contact |
+|---|---|---|---|
+| L-bracket, x / y / z up, 1 mm grid | 110 / 255 / 180 N | 112 / 225 / 101 N | 112 / 239 / 106 N |
+| Shelf bracket, 1.5 mm grid | 945 N | 477 N | 432 N |
+| Shower hook on its side, down / tug, 0.8 mm grid | 708 / 387 N | 640 / 228 N | 629 / 283 N (glass block by contact) |
+
+The old rule also ranked the L-bracket's orientations wrongly (z far above x; they are about equal). The steel screw
+has no preload and no friction, so it is the loosest a screw can be, and the rigid patch the tightest: only breaking
+parts settles the absolute level. The hook's sliding stop (`along the edge`, held along one axis only) now carries
+`"exclude": false`; before, its 2.5 mm zone hid the slot corner, which is why the hook read high. `"exclude_bearing_only":
+false` brings the old rule back. Figures elsewhere in this file from before this date are on the old rule. Evidence and
+pictures are on the issue. The table below is the first look at it, with 2.5 mm still skipped beside the bearing nodes:
+
+| Example | old default | bearing-only at 2.5 mm |
 |---|---|---|
 | L-bracket, x / y / z up | 110 / 255 / 180 N | 112 / 224 / 101 N |
 | Shelf bracket | 945 N | 475 N |
 | Strut bracket, with / without strut | 438 / 198 N | 252 / 184 N |
 | Handle, x / y / z up | 1288 / 748 / 1051 N | 1299 / 754 / 1056 N |
 
-CalculiX on quadratic tetrahedra gave 225 to 249 N for the L-bracket with y up, which sits between the two. Which
-is nearer a real bracket is a question for a broken part, so the default has not moved (issue #43).
+CalculiX on quadratic tetrahedra gave 225 to 249 N for the L-bracket with y up, but that check uses the same rigid
+patch and the same skip, so it tests the mesh and not the support model.
 
 **Overlapping bodies** (issue #53). The spool holder's STL is two closed bodies, plate and arm, that overlap at the
 arm's root. Counting crossings along a ray read the overlap as outside, so the root of the arm was hollow: grid volume
