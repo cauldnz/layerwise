@@ -679,6 +679,9 @@ def test_j_hook_on_a_bar(tmp_path):
     c = dict(mesh="j.stl", h=1.0, build_axis="z", load_case=dict(type="j_hook", bar=dict(axis="z", center=[0, 40], radius=8), pull="-y", force=60))
     r = C.run(c, str(tmp_path), log=lambda *a: None)[0]; g = {q["name"]: q for q in r["groups"]}
     assert r["reactions_N"]["bar"][1] == pytest.approx(60.0, abs=0.1) and g["bar"]["box_mm"][0][1] >= 46.5 and g["pull"]["box_mm"][1][1] <= 0 + 3.01 and r["first_failure_N"] > 0   # bears on the top of the bend, pulled at the shank's end
+    thin = dict(c, load_case=dict(c["load_case"], bar=dict(axis="z", center=[0, 40], radius=3))); g = {q["name"]: q for q in C.run(thin, str(tmp_path), log=lambda *a: None, dry_run=True)[0]["groups"]}
+    assert g["bar"]["nodes"] > 0 and g["bar"]["box_mm"][0][1] >= 46.5 and abs(g["bar"]["centre_mm"][0]) < 2.5        # issue 71: a 6 mm rail in a 16 mm bend slides up until it touches, and bears on a narrow arc at the top
+    with pytest.raises(ValueError, match="the bar does not touch the part"): C.run(dict(c, load_case=dict(c["load_case"], bar=dict(axis="z", center=[40, 40], radius=3))), str(tmp_path), log=lambda *a: None, dry_run=True)
 
 def test_example_cases_are_well_formed():
     """Every case file in examples passes the key check, bare and expanded, and the README names every folder (where each model came from)."""

@@ -85,7 +85,7 @@ are kept and added.
 | `lug` | `base`, `pin`, `pull` | `fixing` | Screws in the base, load on the wall of the largest hole along the `pin` axis. |
 | `lever` | `pivot` | `held`, `held_length`, `grip`, `push` | Hub hole along `pivot` held, or the `held` end gripped; pushed sideways at the far end. |
 | `beam` | `down` | `span`, `seat`, `at` | Both ends seated, load at mid-span (`at` is a fraction of the span). |
-| `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
+| `j_hook` | `bar`, `pull` | `grip`, `bite` | Hung on a round bar: `"bar": {"axis": "z", "center": [x, y], "radius": r}`. Give the real bar: one thinner than the bend is slid against the pull until it touches, and bears on the arc it touches. The bend is held where the bar bears, and pulled along `pull` on the last `bite` mm of the part, or on `grip`, a selector for where the cord bears. |
 | `over_edge_hook` | `down`, `across`, `panel`, `seat`, `cradle` | `tug` | Hangs over a panel's edge. `across` is the axis through the panel, `panel` the two slot-face coordinates along it, `seat` the coordinate along `down` of the slot's closed end, `cradle` the two coordinates along `across` the load sits between. The panel pushes only. `"tug": 45` turns the load 45 degrees outwards: put both in `load_cases` and the lower governs. |
 
 `"fixing": "face"` bonds the whole face where there are no screw holes (tape, glue). If the part is none of these,

@@ -138,7 +138,13 @@ def j_hook(P, lc, F):
     selector for where the cord or strap bears, or by default on the last `bite` mm of the part along the pull."""
     bar = lc["bar"]; d = lc["pull"]; a = AX[d[-1]]; s = -1.0 if d[0] == "-" else 1.0; ba = AX[bar["axis"]]; c = [0.0, 0.0, 0.0]; o = [i for i in range(3) if i != ba]
     for i, v in zip(o, bar["center"][-2:] if len(bar["center"]) == 2 else [bar["center"][i] for i in o]): c[i] = float(v)
-    r = float(bar["radius"]); near, far = c[a] - s * 0.85 * r, c[a] - s * (r + 2 * P.h)                    # the side of the bar away from the pull
+    r = float(bar["radius"])
+    # A bar thinner than the bend does not touch it where it was given: slide it against the pull until it does (issue 71).
+    X = P.glo + (np.argwhere(P.solid) + 0.5) * P.g; w = [i for i in o if i != a][0]; u = X[:, w] - c[w]; ahead = -s * (X[:, a] - c[a]); hit = (np.abs(u) < r) & (ahead > 0)
+    if not hit.any(): raise ValueError(f"j_hook: the bar does not touch the part. Pulled along {d}, it would bear on plastic on its {against(d)} side, and there is none within its width; the nearest plastic is {np.hypot(X[:, o[0]] - c[o[0]], X[:, o[1]] - c[o[1]]).min() - r:.1f} mm from its surface. Give the bar's own centre and radius.")
+    t = float((ahead[hit] - np.sqrt(r * r - u[hit] ** 2)).min()) - P.g / 2
+    if t > 0.8 * P.h: c[a] -= s * t
+    near, far = c[a] - s * 0.85 * r, c[a] - s * (r + 2 * P.h)                    # the side of the bar away from the pull
     seat = {"all": [{"cylinder": {"axis": bar["axis"], "center": c, "radius": round(r + 0.8 * P.h, 2)}}, P.box(**{"xyz"[a]: (near, far)}), {"surface": True}]}
     grip = lc["grip"] if "grip" in lc else surf(P.band(a, "max" if s > 0 else "min", 0, float(lc.get("bite", max(3.0, 2 * P.h)))))
     return [{"name": "bar", "type": "fixed", "where": seat}], [{"name": "pull", "force": vec(d, F), "where": grip}]
