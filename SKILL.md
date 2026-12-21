@@ -40,7 +40,7 @@ centred 42 mm from the wall. The shipped case instead loads a patch around the h
 
 - Choose a [named case](docs/case-file.md#named-load-cases) and check its [limitations](docs/load-cases.md).
   Read [case-file.md](docs/case-file.md) for manual selectors, 3MF, G-code, assemblies, contact, springs,
-  prescribed motion, buckling, modes, multiple loads or `keep` regions.
+  prescribed motion, buckling, modes, multiple loads, `keep` regions or slicer modifiers.
 - Check `layerwise materials show PETG` (substitute the user's filament). Read [materials.md](docs/materials.md)
   for overrides, sources and workbook imports. Report when adhesion is estimated from datasheets.
 - Run `layerwise expand case.json`, then `layerwise run case.json --dry-run`. Inspect the group bounds
@@ -64,12 +64,14 @@ for model assumptions. For several loads inspect each subfolder, including the g
   skipped region may govern, reactions look wrong or deflection is large, investigate before recommending.
   Solve at the actual load for gaps. Never extrapolate through a change in contact.
 - Try rotating a part failing between layers. For in-layer failure, try thickening the section or shortening
-  the lever. Use the sensitivity map to choose one change. Recheck placement and rerun at the same `h`.
+  the lever. A slicer modifier (more walls, solid infill) round a hot spot is often cheaper than
+  changing the shape: see `modifiers` in case-file.md. Use the sensitivity map to choose one change. Recheck placement and rerun at the same `h`.
   Keep a change only if it meets the constraints and improves the chosen metric beyond measured noise.
   Treat `not judged` as inconclusive. Check the governing case hasn't changed before comparing sag.
 - Report assumptions, orientation, mass, sag, support needs and the predicted failure location and mode.
   Quote `first_failure_N` with the p25 and p75 adhesion scenarios. Include fixing reactions at the working
   load, any trade-offs and the interactive `view_build_<axis>.html` when useful.
 
-The model hasn't been validated against breaking prints. It omits screw pull-through, fatigue, creep,
-impact, heat and print defects. Never give a safe load rating. Recommend physical testing where failure could hurt someone.
+The model hasn't been validated against breaking prints. It omits fatigue, creep, impact, heat and print
+defects. A fixed patch at a screw hole skips the plastic round it, so pull-through is only checked when the screw is
+its own part in contact with the plate (examples/screw_plate). Never give a safe load rating. Recommend physical testing where failure could hurt someone.

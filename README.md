@@ -107,7 +107,8 @@ I haven't checked the predictions against a real part breaking yet. I'm working 
 For now, use layerwise to compare designs and check how sensitive the ranking is to the setup.
 Moving the grid changed predicted failure loads by up to 16% in one set of tests. Measure that
 sensitivity with `--grid-shift` before judging small changes. The model doesn't cover impact, fatigue,
-heat, creep or a screw pulling through. Don't use the results as load ratings.
+heat or creep. A screw pulling through is only checked if you model the screw as its own part, as the
+[screw plate](examples/screw_plate/) does. Don't use the results as load ratings.
 
 ## Materials
 

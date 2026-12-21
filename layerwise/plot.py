@@ -19,7 +19,7 @@ COLOURS = ["#00a6d6", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f
 BOX = dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85)
 HALO = [patheffects.withStroke(linewidth=2.6, foreground="white")]           # a white edge, so a thin line shows on the grey part and on any colour of the map
 RING = 6.5                                                                  # radius in points of the ring round a hot spot; labels, tags and arrow shafts keep clear of it
-LOAD = "#e6007e"; MARK = dict(fixed="s", push_only="x", spring="D", force="o", displacement="o", keep=".")
+LOAD = "#e6007e"; MARK = dict(fixed="s", push_only="x", spring="D", force="o", displacement="o", keep=".", modifier=".")
 
 def thinnest(bounds):
     """The axis to look along when the case does not say: the one the part is thinnest in, so the profile shows."""
@@ -34,7 +34,7 @@ def _vector(q):
 
 def _describe(q, reaction=None):
     what = dict(fixed=lambda: f"fixed {q['holds']}", push_only=lambda: f"push-only, pushes {q['pushes']}", spring=lambda: "spring " + "/".join(f"{k:g}" for k in q["k_N_per_mm"]) + " N/mm",
-                keep=lambda: "kept: never offered for removal", force=lambda: "force [" + ", ".join(f"{v:g}" for v in q["force_N"]) + "] N", displacement=lambda: f"moved {q['displacement_mm']} mm")[q["kind"]]()
+                keep=lambda: "kept: never offered for removal", modifier=lambda: "modifier, prints with " + ", ".join(f"{k} {v:g}" for k, v in q.get("print", {}).items()), force=lambda: "force [" + ", ".join(f"{v:g}" for v in q["force_N"]) + "] N", displacement=lambda: f"moved {q['displacement_mm']} mm")[q["kind"]]()
     return f"{q['name']}: {what}, {q['nodes']} nodes" + (f", {reaction:.0f} N at first failure" if reaction is not None else "")
 
 def colours(groups):
@@ -42,6 +42,7 @@ def colours(groups):
     for q in groups:
         if q["kind"] in ("force", "displacement"): out.append(LOAD)
         elif q["kind"] == "keep": out.append("#555555")
+        elif q["kind"] == "modifier": out.append("#8e44ad")
         else: out.append(COLOURS[k % len(COLOURS)]); k += 1
     return out
 
@@ -102,7 +103,7 @@ def draw_groups(ax, groups, a, bounds, h, s, arrows, outline=None):
     o = [i for i in range(3) if i != a]; mid = 0.5 * (bounds[0][a] + bounds[1][a]); big = float(np.clip(0.85 * h * s, 2.0, 4.5)); mew = max(0.5, big / 4.5); seen = set()
     for q, c in zip(groups, colours(groups)):
         X = q["_at"]; mk = MARK[q["kind"]]; ms = big * (0.8 if mk == "o" else 1.0); edge = dict(markeredgecolor=outline, markeredgewidth=0.4) if outline else {}
-        if q["kind"] == "keep": _outline(ax, X[:, o], h, c); continue
+        if q["kind"] in ("keep", "modifier"): _outline(ax, X[:, o], h, c); continue
         key = [tuple(v) for v in np.round(2 * X / h).astype(int)]; both = np.array([v in seen for v in key]); seen.update(key); near = (X[:, a] >= mid) & ~both; far = (X[:, a] < mid) & ~both
         if mk == "x": ax.plot(X[:, o[0]], X[:, o[1]], mk, color=c, ms=ms, mew=mew, zorder=5)
         else:
@@ -127,7 +128,7 @@ def _silhouette(ax, solid, a, h, colour="#d9d9d9"):
 def _extent(P, o, h): return [P[:, o[0]].min() - h / 2, P[:, o[0]].max() + h / 2, P[:, o[1]].min() - h / 2, P[:, o[1]].max() + h / 2]
 
 def _legend(groups, react=None, scale=1.0):
-    return [Line2D([], [], **(dict(ls="-", lw=1.3) if q["kind"] == "keep" else dict(marker=MARK[q["kind"]], ls="", ms=7)), color=c,
+    return [Line2D([], [], **(dict(ls="-", lw=1.3) if q["kind"] in ("keep", "modifier") else dict(marker=MARK[q["kind"]], ls="", ms=7)), color=c,
                    label=_describe(q, float(np.linalg.norm(react[q["name"]])) * scale if react and q["name"] in react and q["kind"] != "force" else None)) for q, c in zip(groups, colours(groups))]
 
 def setup(S, path, title=""):

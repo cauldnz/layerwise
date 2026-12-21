@@ -113,6 +113,25 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   or `G-code from cache` for each orientation. Needs the Rust core. With `parts`, each
   printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and
   parts that are not printed are left alone.
+- **Modifiers**: a box or cylinder that prints with its own settings, as a modifier volume does in Bambu Studio or
+  Orca. The usual one is more walls and solid infill round a screw hole, which costs a fraction of a gram and stops
+  the plate splitting round the screw:
+
+  ```json
+  "modifiers": [{"name": "round the screw", "part": "plate",
+                 "cylinder": {"axis": "z", "center": [0, 0, 0], "radius": 7, "from": 0, "to": 4},
+                 "print": {"walls": 6, "infill": 1.0}}]
+  ```
+
+  `cylinder` takes axis, center, radius, and optionally from and to along the axis (default: the part's own
+  extent). `box` takes min and max. `print` takes walls, infill, top and bottom; anything left out is the part's own
+  setting. `part` names one part of an assembly; without it the modifier covers every printed part it overlaps. On a
+  sliced run the modifier goes to the slicer as a real modifier volume, and the G-code shows what it made. That needs
+  Bambu Studio or Orca: PrusaSlicer's command line has no way in for one, so the run stops and says so. Without a
+  slicer, the estimate gives the cells inside the modifier its walls and infill. The setup picture outlines each
+  modifier, and `results.json` lists them under `modifiers`. On a sliced run the part's sparse infill is still read as
+  one figure, so a modifier asking for denser but not solid infill counts for less than it should; solid infill and
+  extra walls come through in full. [examples/screw_plate](../examples/screw_plate/) is the worked example.
 - **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. This fixes the orientation to z up. Needs the Rust core.
 - **Bead direction** (with `slice` or `gcode` only): `"bead": true` makes each shell cell whose plastic runs one way

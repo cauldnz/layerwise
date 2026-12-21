@@ -165,7 +165,7 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 class Model:
     """parts: one dict per part label, any of build (axis 0..2), mat, pr; what is missing comes from build, mat, pr.
     bead: per cell, the bead direction bin (0..BINS-1, angle = bin x 180/BINS degrees as the slicer sees it) or -1."""
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None, dense=None, check_at=CHECK_AT):
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None, dense=None, check_at=CHECK_AT, modifiers=None):
         t0 = time.time(); self.h, self.lo, self.log = h, np.asarray(lo, float), log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
         self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat), log), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
@@ -177,7 +177,22 @@ class Model:
             self.shell = np.zeros_like(solid)
             for b, q in enumerate(self.parts): self.shell |= labels == b + 1 if q["mat"].get("isotropic") else as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
         rho = lambda q: float("nan") if q["mat"]["rho"] is None else q["mat"]["rho"]
-        self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float((self.shell & (labels == b + 1)).sum() + q["pr"]["infill"] * (~self.shell & (labels == b + 1)).sum()) for b, q in enumerate(self.parts)]
+        fill = None
+        if modifiers and shell is None:                                       # the estimate, with modifiers (modifiers.py): their walls, skins and infill in their cells
+            dense = self.shell.astype(float); fill = np.zeros(labels.shape)
+            for b, q in enumerate(self.parts): fill[labels == b + 1] = q["pr"]["infill"]
+            fill[self.shell] = 1.0
+            for mask, over, labs in modifiers:
+                for b, q in enumerate(self.parts):
+                    R = mask & (labels == b + 1)
+                    if b + 1 not in labs or q["mat"].get("isotropic") or not R.any(): continue
+                    pm = dict(q["pr"], **over); f = float(pm["infill"]); E0 = q["pr"]["infill_E"]
+                    Em = 1.0 if f >= 0.99 else min(1.0, 0.5 * f + 1.6 * f * f)
+                    sm = as_printed(labels == b + 1, h, q["b"], pm, 1 if sym_y else None) & R; core = R & ~sm & ~self.shell
+                    dense[sm] = 1.0; fill[sm] = 1.0; self.shell |= sm
+                    dense[core] = np.maximum(dense[core], np.clip((Em - E0) / max(1.0 - E0, 1e-9), 0.0, 1.0)); fill[core] = f   # infill as dense as the modifier asks: as wall share, the stiffness it adds
+        if fill is None: self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float((self.shell & (labels == b + 1)).sum() + q["pr"]["infill"] * (~self.shell & (labels == b + 1)).sum()) for b, q in enumerate(self.parts)]
+        else: self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float(fill[labels == b + 1].sum()) for b, q in enumerate(self.parts)]
         self.mass = sum(self.part_mass) if mass is None else mass
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
         gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k; NG = int(np.prod(n + 1)); self.NG = NG; self.ebody = labels[ei, ej, ek] - 1

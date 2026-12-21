@@ -8,17 +8,17 @@ import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, library, sensitivity, overhang, gcode as G
+from . import fea, materials, slicer, library, sensitivity, overhang, modifiers as MOD, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "name", "notes"},
+                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "modifiers", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k", "exclude"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
-        "modal": {"masses", "modes"}, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
+        "modal": {"masses", "modes"}, "modifier": MOD.KEYS, "modifier print": MOD.PRINT, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
 
 def check_keys(case):
     """Stop on a key the run would ignore, so a misspelt setting cannot quietly change the question being asked."""
@@ -38,6 +38,9 @@ def check_keys(case):
         for i, q in enumerate(case.get(kind + "s", [])): chk(q, kind, f"{kind} {i + 1}"); sel(q.get("where", {}), f"{kind} {i + 1}, where")
     for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): chk(q, "mass", f"modal mass {i + 1}"); sel(q.get("where", {}), f"modal mass {i + 1}, where")
+    for i, q in enumerate(case.get("modifiers", [])):
+        chk(q, "modifier", f"modifier {i + 1}"); chk(q.get("print"), "modifier print", f"modifier {i + 1}, print")
+        for k in ("box", "cylinder"): chk(q.get(k), k, f"modifier {i + 1}, {k}")
 
 def tidy(case, base="."):
     """Normalise axes and selectors and check case fields before solving."""
@@ -70,6 +73,20 @@ def tidy(case, base="."):
         sel(q.get("where", {}), f"load {i + 1}, where")
     for i, q in enumerate(case.get("keep", [])): sel(q, f"keep {i + 1}")
     for i, q in enumerate((case.get("modal") or {}).get("masses", [])): sel(q.get("where", {}), f"modal mass {i + 1}, where")
+    if isinstance(case.get("modifiers"), dict): case["modifiers"] = [case["modifiers"]]
+    for i, q in enumerate(case.get("modifiers", [])):
+        w = f"modifier {i + 1}"
+        if ("box" in q) == ("cylinder" in q): raise ValueError(f"{w}: takes one shape, a box or a cylinder")
+        if "part" in q and q["part"] not in names: raise ValueError(f"{w}: no part called {q['part']!r}. The parts are: {', '.join(map(repr, names))}")
+        if "box" in q: three(q["box"].get("min"), f"{w}, box, min", "three numbers in mm"); three(q["box"].get("max"), f"{w}, box, max", "three numbers in mm")
+        else:
+            c = q["cylinder"]; c["axis"] = W(c.get("axis", "z"), "axis", f"{w}, cylinder, axis"); three(c.get("center"), f"{w}, cylinder, center", "three numbers in mm")
+            if not (isinstance(c.get("radius"), (int, float)) and c["radius"] > 0): raise ValueError(f"{w}, cylinder, radius: got {json.dumps(c.get('radius'))}, takes a radius in mm above zero")
+        p = q.get("print") or {}
+        if not p: raise ValueError(f'{w}: needs a "print" with the settings it changes: walls, infill, top or bottom')
+        for k in ("walls", "top", "bottom"):
+            if k in p and not (isinstance(p[k], int) and not isinstance(p[k], bool) and p[k] >= 0): raise ValueError(f"{w}, print, {k}: got {json.dumps(p[k])}, takes a whole number")
+        if "infill" in p and not (isinstance(p["infill"], (int, float)) and 0 <= p["infill"] <= 1): raise ValueError(f"{w}, print, infill: got {json.dumps(p['infill'])}, takes a fraction from 0 to 1 (0.15 is 15%)")
     return case
 
 def restrained(M, fixed, spring, contact, F, names):
@@ -176,7 +193,7 @@ def wall_share(g, m, lo, h, q=4):
     inside = fine.reshape(n[0], q, n[1], q, n[2], q).mean((1, 3, 5))
     return solid, G.onto(g["wall"] + g["skin"], solid) / (h ** 3 * np.maximum(inside, 0.25))
 
-def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
+def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names, mods=None):
     """An assembly, sliced: each printed part goes through the slicer on its own, lying on its own bed with its own build
     axis and print settings, and what the slicer made is read back onto the assembly's grid at the part's place.
     Parts in `skip` (fixtures, solids that are not printed) are left alone. Returns the shell grid, the wall share grid
@@ -185,7 +202,7 @@ def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names):
     for i, (mesh, q) in enumerate(zip(meshes, parts)):
         idx = np.argwhere(labels == i + 1)
         if i in skip or not len(idx): shell[tuple(idx.T)] = True; dense[tuple(idx.T)] = 1.0; continue
-        b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or 0.00124; t = time.time(); path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra, log=lambda x: log(f"  {names[i]}: {x}")); ts += time.time() - t
+        b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or 0.00124; t = time.time(); path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra, log=lambda x: log(f"  {names[i]}: {x}"), modifiers=(mods or [None] * len(meshes))[i]); ts += time.time() - t
         g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
         glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
         k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
@@ -238,6 +255,13 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     pr = print_settings(cp); own = case.get("parts", [])                     # a part may give its own build_axis, material and print settings
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice", True)   # sliced by default when a slicer is there
+    mods = case.get("modifiers", []); pmesh = [m for m, _ in loaded] if "parts" in case else [mesh]
+    mod_parts = lambda q: [names.index(q["part"])] if "part" in q else list(range(len(pmesh)))          # which parts a modifier acts on
+    mod_bounds = lambda q: (np.min([pmesh[i].bounds[0] for i in mod_parts(q)], 0), np.max([pmesh[i].bounds[1] for i in mod_parts(q)], 0))
+    def mod_cells(shape, at):                                                # each modifier as cells of the grid whose centres lie in it
+        P = at + (np.indices(shape).reshape(3, -1).T + 0.5) * h
+        return [(MOD.inside(q, mod_bounds(q), P).reshape(shape), q["print"], [i + 1 for i in mod_parts(q)]) for q in mods]
+    if mods and "gcode" in case: log("modifiers: the G-code given already holds whatever modifiers it was sliced with, so the case's modifiers are only drawn, not applied")
     if dry_run: want = None; builds = builds[:1]
     if "gcode" in case and not dry_run: builds = ["z"]
     elif want and (not fea.core_path() or not slicer.find()):
@@ -245,7 +269,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     for b in builds:
         solid, lo, pr = est; sliced = None; tb = time.time(); ts = 0.0
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False, shift)   # the mesh must sit as it was sliced (z up)
-        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}")); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True, shift)
+        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or 0.00124), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}"), modifiers=[(MOD.mesh(q, mod_bounds(q)), q["print"]) for q in mods]); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True, shift)
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; asked = float(pr["infill"]); pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
             log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, infill fill {f:.2f} measured ({asked:.2f} asked), {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
@@ -254,12 +278,13 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         psl = None
         if want and own:                                                     # an assembly: each printed part sliced on its own
             idle = [i for i, q in enumerate(own) if q.get("fixture", bool(parts[i]["mat"].get("isotropic"))) or parts[i]["mat"].get("isotropic")]
-            pshell, pdense, psl, ts = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names)
+            pmods = [[(MOD.mesh(q, mod_bounds(q)), q["print"]) for q in mods if i in mod_parts(q)] for i in range(len(loaded))]
+            pshell, pdense, psl, ts = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names, pmods)
             for q, s in zip(parts, psl):
                 if s: q["pr"] = dict(q["pr"], infill=s["infill"], infill_E=round(min(1.0, 0.5 * s["infill"] + 1.6 * s["infill"] ** 2), 3))
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=pshell if psl else sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * mat["rho"] if sliced and mat["rho"] else None,
                       parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None,
-                      dense=pdense if psl else sliced["dense"] if sliced else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {})
+                      dense=pdense if psl else sliced["dense"] if sliced else None, modifiers=mod_cells(solid.shape, lo) if mods and not (sliced or psl) else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {})
         if psl: M.part_mass = [s["mass_g"] if s else g for s, g in zip(psl, M.part_mass)]; M.mass = sum(M.part_mass)   # the sliced parts weigh what the slicer laid down
         M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
@@ -270,7 +295,9 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
             if s["type"] == "fixed": shown.append(placement(M, m, dict(name=s.get("name", f"fixed {len(groups) + 1}"), kind="fixed", holds=s.get("dofs", "xyz")))); fixed += [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")]; groups.append((s.get("name", f"fixed {len(groups) + 1}"), [3 * np.nonzero(m)[0] + AX[d] for d in s.get("dofs", "xyz")], s.get("dofs", "xyz")))
             elif s["type"] == "push_only":
-                p = s["where"]["plane"]; a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
+                p = s["where"].get("plane") or next((q["plane"] for q in s["where"].get("all", []) if "plane" in q), None)   # the plane may sit in an all-list beside a part
+                if p is None: raise ValueError(f"push-only support {s.get('name', '')!r} needs a plane in its where, on its own or in its all-list, to know which way it pushes")
+                a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
                 cd = 3 * np.nonzero(m)[0] + a; planes.append((cd, np.full(len(cd), sgn))); groups.append((s.get("name", "push_only" if len(planes) == 1 else f"push_only {len(planes)}"), [cd], p["axis"]))
                 cd, first = np.unique(np.concatenate([q[0] for q in planes]), return_index=True); contact = (cd, np.concatenate([q[1] for q in planes])[first], cd[:0])    # any number of planes, each pushing its own way
                 shown.append(placement(M, m, dict(name=groups[-1][0], kind="push_only", pushes=("+" if sgn > 0 else "-") + p["axis"])))
@@ -295,6 +322,12 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             m = select(M, sel); keep |= m
             if not m.any(): raise ValueError(f"keep region selects no nodes: {sel}")
             shown.append(placement(M, m, dict(name=f"keep {i + 1}", kind="keep")))
+        res_mods = []
+        for i, (cm, over, labs) in enumerate(mod_cells(solid.shape, lo)):
+            cells = cm[M.eijk] & np.isin(M.ebody + 1, labs); nm = np.zeros(M.nn, bool); nm[M.en[cells].ravel()] = True; nmq = mods[i].get("name", f"modifier {i + 1}")
+            if not cells.any(): raise ValueError(f"modifier {nmq!r} covers no cell of the part: check its shape against `layerwise inspect`")
+            shown.append(placement(M, nm, dict(name=nmq, kind="modifier", print=over))); res_mods.append(dict(name=nmq, part=[names[j - 1] for j in labs], print=over, cells=int(cells.sum()),
+                                                                                                     applied="by the slicer" if sliced or psl else "on the estimate"))
         setup = dict(build_axis=b, grid_mm=h, groups=shown, solid=M.X[M.surf], bounds=[M.X[M.surf].min(0), M.X[M.surf].max(0)], exclude_radius=float(case.get("exclude_radius", 2.5)))
         if on_setup and b == builds[0]: on_setup(setup)
         if dry_run: return [dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), groups=[{k: v for k, v in q.items() if k != "_at"} for q in shown], _setup=setup)]
@@ -324,7 +357,8 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         printed_g = float(M.mass) - sum(float(M.part_mass[i]) for i in fixt)
         res = dict(build_axis=b, grid_mm=h, elements=int(len(M.en)), mass_g=round(printed_g, 2), mass_source="gcode" if sliced or psl else "grid", material_source=mat.get("source", "the case's own figures"), applied_load_N=round(P, 2),
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
-        lab = np.asarray(M.solid).astype(int); bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
+        lab = np.zeros(M.solid.shape, int); lab[M.eijk] = M.ebody + 1; bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
+        if res_mods: res["modifiers"] = res_mods
         res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"
         if psl:                                                              # an assembly: the printed parts' supports and print times added up
             got = [(s["gcode"], q["mat"]["rho"] or 0.00124) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]
@@ -383,7 +417,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                 "so extrapolated failure loads and scaled reactions may be unreliable.")
         skipped = M.isshell & near & np.isfinite([q["mat"]["Xt"] for q in M.parts])[M.ebody] & ~np.isin(M.ebody, fixt)   # plastic left out of the check for being beside a support or load
         if skipped.any():
-            wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] != "keep"), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))
+            wk = np.where(skipped, np.maximum(r["fi_in"], r["fi_il"]), 0.0); e = int(np.argmax(wk)); beside = min((q for q in shown if q["kind"] not in ("keep", "modifier")), key=lambda q: float(np.linalg.norm(q["_at"] - M.ec[e], axis=1).min()))
             res["excluded_peak"] = dict(utilisation=round(float(wk[e] * med["first_failure_N"] / max(P, 1e-12)), 2), at_mm=[round(float(v), 1) for v in M.ec[e]], beside=beside["name"], kind="between layers" if r["fi_il"][e] >= r["fi_in"][e] else "in-layer")
             if res["excluded_peak"]["utilisation"] > 1.2 and beside["kind"] == "push_only":      # beside a screw or a clamp the peak is the rigid support's own doing; beside a bearing surface it may be real
                 res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "

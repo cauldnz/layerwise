@@ -20,6 +20,8 @@
 - `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
 - `sag_mm` is the mean absolute displacement of loaded nodes along the resultant load direction
   at `applied_load_N`. Compare at the same working load.
+- `modifiers`: each modifier's name, the parts it covers, its print settings, how many cells it covers, and whether
+  it was `applied` by the slicer or on the estimate.
 - `scaling_warning` flags contact pairs with an initial gap. Solve at each load of interest.
   A gap can close and change the stiffness, invalidating extrapolated loads and reactions.
   `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
