@@ -301,9 +301,9 @@ def test_compare(tmp_path, capsys):
     assert cli.main(["compare", str(tmp_path / "a.json"), str(tmp_path / "b.json")]) == 0; t = capsys.readouterr().out
     line = lambda k: next(l for l in t.splitlines() if l.startswith(k))
     assert "+15.0%" in line("first failure") and "5%" in line("first failure") and line("first failure").endswith("B better")       # measured spread used
-    assert line("sag").endswith("within grid noise") and line("mass").endswith("within grid noise") and "moved 20 mm" in line("hot spot")
+    assert line("sag").endswith("within grid noise") and line("mass").endswith("not judged: noise not measured") and "moved 20 mm" in line("hot spot")   # issue 73: no verdict from a default floor
     assert "B is better on first failure" in t and "measured grid_spread" in t
-    assert "defaults" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
+    assert "noise: not measured" in compare.compare([b], [b]) and "Not judged (" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
 
 def test_compare_runs_case_files(tmp_path):
     from layerwise import compare
@@ -568,7 +568,7 @@ def _res(**over):
 
 def test_compare_credits_a_lighter_part_on_the_same_grid():
     from layerwise import compare as X
-    a = _res(); b = _res(mass_g=13.05, strength_to_weight_N_per_g=21.2, strength=dict(median=dict(first_failure_N=276.7)), mesh=dict(volume_cm3=9.79))
+    a = _res(grid_shift=dict(mass_g=0.03, first_failure_N=0.03, sag_mm=0.04, smooth_score_N=0.03, strength_to_weight_N_per_g=0.04)); b = _res(mass_g=13.05, strength_to_weight_N_per_g=21.2, strength=dict(median=dict(first_failure_N=276.7)), mesh=dict(volume_cm3=9.79))
     t = X.compare([a], [b]); assert "B lighter (CAD volume -2.1%" in t and "B is lighter with strength within noise: B is better per gram" in t     # issue #27: this read "Neither design is better"
     assert "lighter" not in X.compare([a], [dict(b, grid_mm=1.25)]).split("WARNING")[0]                                                       # different grids: the sign is not reliable
     assert "lighter" not in X.compare([a], [dict(b, mesh=dict(volume_cm3=10.2))])                                                               # volume up but grid mass down: no verdict

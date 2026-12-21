@@ -18,7 +18,7 @@ fn kind_of(name: &str) -> u8 {
 
 struct Seg { a: [f64; 2], b: [f64; 2], z: f64, lh: f64, kind: u8, vol: f64 }
 
-pub fn run(path: &str, h: f64, out: &str) {
+pub fn run(path: &str, h: f64, out: &str, shift: f64) {
     let text = std::fs::read_to_string(path).expect("cannot read G-code");
     let (mut x, mut y, mut z, mut lh, mut e_abs, mut last_e) = (0f64, 0f64, 0f64, 0.2f64, false, 0f64);
     let mut kind = 0u8; let mut tag = 0usize; let mut extra = [0f64; 4]; let mut dia = 1.75f64; let mut segs: Vec<Seg> = Vec::new(); let mut skipped = 0f64; let layers;
@@ -52,6 +52,7 @@ pub fn run(path: &str, h: f64, out: &str) {
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for s in &segs { for p in [s.a, s.b] { for d in 0..2 { lo[d] = lo[d].min(p[d]); hi[d] = hi[d].max(p[d]); } } lo[2] = lo[2].min(s.z - s.lh); hi[2] = hi[2].max(s.z); }
     for d in 0..2 { lo[d] -= 0.25; hi[d] += 0.25; }                                  // half a line width outside the path centres
+    for d in 0..3 { lo[d] -= shift * h; }                                            // the grid moved a part of a cell, to measure how much the answer owes to where the grid fell
     let n: Vec<usize> = (0..3).map(|d| (((hi[d] - lo[d]) / h - 1e-9).ceil() as usize).max(1)).collect();
     let cells = n[0] * n[1] * n[2]; let mut f = vec![0f32; 5 * cells]; let mut tot = [0f64; 4];
     for s in &segs {

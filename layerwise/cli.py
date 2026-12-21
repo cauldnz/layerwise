@@ -115,7 +115,7 @@ def call(argv=None):
         print(show(top, "")); return 0
     if a.cmd == "compare":
         from . import compare as X
-        print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
+        print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a, shift=True), X.results(a.b))); return 0
     from . import case as C, plot, view3d, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     if "load_cases" in case: return run_cases(a, case, base, out)
@@ -140,7 +140,7 @@ def call(argv=None):
             r[key] = X.spread(r, r2); r["total_s"] = round(r["total_s"] + r2["total_s"], 1); log(f"  build {r['build_axis']} took {r['total_s']:.0f} s with both solves")
     if a.grid_spread: again(f"on a grid {a.grid_spread:g} times coarser (--grid-spread)", "grid_spread", case=dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base=base)   # how far each metric moves is the noise floor for compare
     if a.grid_shift:                                                         # the same grid size, moved a quarter of a cell: what two designs compared at one h actually share
-        if any("gcode" in r for r in res): print("--grid-shift skipped: a sliced run takes its grid from the G-code. Sliced mass is exact; use --grid-spread for the rest.")
+        if "parts" in case and any("gcode" in r or r.get("mass_source") == "gcode" for r in res): print("--grid-shift skipped: a sliced assembly cannot move its grid yet. Use --grid-spread.")
         else:
             again("with the grid moved a quarter cell (--grid-shift)", "grid_shift", case=case, base=base, shift=0.25)
             for r in res: r["grid_shift"].pop("h_mm")

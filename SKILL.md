@@ -266,11 +266,13 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
   under each orientation's summary line, as percentages). This is the noise that matters
   when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
-  of a design. A part with flat faces lined up with the grid barely moves (the L-bracket: 0.1% on mass, up to 2% on
-  first failure); curved parts move more (2 to 6% on mass, up to 3% on first failure, 4 to 11% on sag). Not for
-  sliced runs, whose grid comes from the G-code.
+  of a design, or give `compare` the two case files and it does. Measure it: do not assume it. On eleven example
+  cases first failure moved 1 to 16% (4% at the middle), and the two worst were parts held or loaded on a thin band
+  of nodes, whose size changes as the grid moves. A sliced run can be shifted too and can move more (the sliced
+  L-bracket on its side: 23%), because which cells count as wall depends on where the grid falls. Without a measured
+  figure `compare` says "not judged" for the grid's numbers and gives no verdict on them. Not for a sliced assembly.
 - `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
-  between two grid sizes, a cautious floor that `compare` falls back to.
+  between two grid sizes, a cautious floor that `compare` uses when there is no `grid_shift`.
 - How `compare` judges mass: from G-code (`mass_source: gcode` on both) it is exact to 0.5%. From the grid at one
   `h`, B is called lighter when both its grid mass and its CAD volume went down, whatever the noise figure says, and
   "lighter with strength within noise" is reported as better per gram.
