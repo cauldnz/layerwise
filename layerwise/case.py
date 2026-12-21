@@ -1,4 +1,4 @@
-"""Run a load case described in JSON on a mesh, as printed. See SKILL.md for the schema.
+"""Run a load case described in JSON on a mesh, as printed. The schema is docs/case-file.md.
 
 A case names the mesh, how it sits on the printer (build_axis, in mesh coordinates), the slicer settings, the supports
 (fixed regions, springs, push-only planes such as a wall) and the loads (forces, or regions moved a set distance). Regions are picked with selectors in mesh

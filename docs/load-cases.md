@@ -1,7 +1,7 @@
 # Load cases: which ones, and why
 
 A `load_case` block in a case file stands for the supports and loads of a common kind of part
-(`layerwise/library.py`; `layerwise expand case.json` shows what it becomes). This page records how the ten were chosen.
+(`layerwise/library.py`; `layerwise expand case.json` shows what it becomes). This page records how the twelve were chosen.
 
 ## What people print
 
@@ -21,7 +21,10 @@ read these as orders of magnitude.
 | hinge | 25,000 | | pegboard hook | 10,000 |
 | headphone hanger | 18,000 | | carabiner, wrench | 12,000 |
 
-## The ten
+## The twelve
+
+Ten came from the search above. The two hooks, `j_hook` and `over_edge_hook`, were added later: hooks are common, and
+the supports for a hook are fiddly to write by hand.
 
 Each is something the solver can already do: a static load, screws held, a wall that pushes but cannot pull, and
 buckling. Contact between parts and gaps that close are set in the case's `contact` block as before and work with any
@@ -59,8 +62,8 @@ load case.
 - `foot` bonds the floor face, so a foot that would rock or lift is not seen.
 - `clip` splits the jaws at the middle of the part unless `split` says where the slot is.
 - `lug` and `beam` have run only on test blocks, not on a published model yet.
-- `j_hook` and `over_edge_hook` do not find their own geometry: `layerwise inspect` reports them under
-  `profile`. Each slot gives `faces` (use as `panel`), `seat` and which way it `opens`; each bend gives its `center`
+- `j_hook` and `over_edge_hook` do not find their own geometry. Take it from `layerwise inspect`, which reports it
+  under `profile`. Each slot gives `faces` (use as `panel`), `seat` and which way it `opens`; each bend gives its `center`
   and `radius`, where `j_hook`'s bar sits (give the real bar's radius if it is thinner). They are read from the
   section at mid-thickness along the part's thinnest axis, so a slot at an angle, or one that does not reach
   mid-thickness, is not found: take those from the CAD. Check them with `--dry-run`. `examples/bungee_hook`

@@ -148,7 +148,7 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
                          "MyTechFun's results table, a benefit for his Patreon supporters: get the workbook from "
                          "https://www.patreon.com/mytechfun and run `layerwise materials import <workbook.xlsx>` "
                          "(it stays on your machine), or give your own figures in the case: \"material\": {\"base\": \"PETG\", \"Xt\": 50, ...} "
-                         "starts from a family that is here and replaces the figures given (keys and units: SKILL.md, Materials).")
+                         "starts from a family that is here and replaces the figures given (keys and units: docs/materials.md).")
     if level not in ("median", "p25", "p75", "tds"): raise ValueError("level: median, p25, p75 or tds")
     prov, warn = {}, []
     fibre = _cls(family) != "ALL-PLAIN"

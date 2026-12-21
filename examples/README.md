@@ -72,7 +72,7 @@ need their designer credited.
 
 ## Named load cases
 
-These cases use a `load_case` block ([SKILL.md](../SKILL.md)); `layerwise expand <case>` shows the supports and loads.
+These cases use a `load_case` block ([docs/case-file.md](../docs/case-file.md#named-load-cases)); `layerwise expand <case>` shows the supports and loads.
 Print settings are ours, not the designers', except on the two hooks, which use the walls and infill of their posted
 profiles. Same warning as above: our predictions, not load ratings. Sliced figures, the estimate in brackets.
 
