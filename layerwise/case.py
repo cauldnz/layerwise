@@ -213,7 +213,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     log(f"{ne} elements at h = {h} mm; about {sec:.0f} s per orientation for one solve" if sec >= 1.5 else f"{ne} elements at h = {h} mm; a second or two per orientation for one solve")
     if again: log("  a push-only support or contact between parts repeats the solve until the bearing patch settles: on the examples 3 to 20 times that, more above 50,000 elements. The first orientation's time is the guide for the rest.")
     if case.get("buckling") or ne > 150000: log("  " + "; ".join(x for x in ("buckling adds several times that" if case.get("buckling") else "", "consider a larger h" if ne > 150000 else "") if x))
-    material = fea.resolve_material; kind = lambda m: m.get("family", "isotropic" if m.get("isotropic") else "custom")
+    material = lambda m: fea.resolve_material(m, log); kind = lambda m: m.get("family", "isotropic" if m.get("isotropic") else "custom")
     mat = material(case.get("material", "PETG")); cp = case.get("print", {})
     if str(mat.get("source", "")).startswith("datasheet"): log(f"material {mat['family']}: {mat['warnings'][0]}")
     if cp == "from_3mf": cp = {k: v for k, v in info.get("print", {}).items() if not k.startswith("_")}; log(f"print settings read from the 3MF: {cp}")
@@ -326,8 +326,8 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             res["reactions_N"][name] = v
         res["groups"] = [{k: v for k, v in q.items() if k != "_at"} for q in shown]
         res["reactions_N"]["balance_check"] = [round(float(M.R[k::3][(M.held | (spring > 0))[k::3]].sum() + applied[k]), 2) for k in range(3)]
-        def at(m, level):                                                    # a custom dict has one level
-            try: return materials.material(m["family"], level=level) if "family" in m else m
+        def at(m, level):                                                    # a custom dict has one level; a family with figures replaced keeps them at every level
+            try: f = materials.material(m["family"], level=level) if "family" in m else m; return fea.override(f, m["overrides"]) if "family" in m and m.get("overrides") else f
             except Exception: return m
         for level in ("p25", "median", "p75", "tds"): res["strength"][level] = first_failure(M.indices(u, [at(q["mat"], level) for q in M.parts]), ok, P)
         if all(v["governs"] == "in-layer" for v in res["strength"].values()): res["strength"]["note"] = "in-layer strength governs, so the spread in layer adhesion does not move the answer"
