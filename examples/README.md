@@ -26,8 +26,9 @@ designs by BuildX and Breaks'n'Makes. Like the original it is **CC BY-NC 4.0**
 does not cover this file. The mesh was built from the design's source and reduced to 22,000 triangles (volume 5.51 cm3
 against 5.52).
 
-The two lock hooks are separated by a 0.22 mm slit. A grid coarser than that fuses them into a closed ring, and the
-tool has no contact between a part's own faces, so it cannot yet give this carabiner's pull strength. It is here as a
+The two lock hooks are separated by a 0.22 mm slit. A coarser grid can fuse them into a closed ring.
+`contact.reach` supports contact within a part, but it needs a gap the grid can resolve.
+Don't use a fused model to estimate the working carabiner's pull strength. It is here as a
 hard case to work towards.
 
 ## Bungee hook and shower hook: MakerWorld Exclusive, not MIT
@@ -89,6 +90,6 @@ profiles. Same warning as above: our predictions, not load ratings. Sliced figur
 | `bungee_hook/case.json` | `j_hook`: hung on a 23 mm bar, 150 N on the collar's back face where the knot bears, 6 walls, 50 % infill, 0.75 mm grid. `keep` marks the tongue and the hook's return arm and tip | 484 N flat as printed (z up), in-layer; 366 N (x up) and 293 N (y up), between layers, both needing supports (estimate: 485, 355, 280 N) |
 | `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 231 N tug, 609 N down, in-layer. x up: 151 and 526 N. y up: 138 and 298 N, between layers. x and y need supports (estimate: z 228/640, x 179/561, y 147/317 N) |
 
-The shower hook's figures read high. The run warns that the hardest-worked plastic is in the zone skipped beside the
+Check the shower hook's excluded region before interpreting these figures. The run warns that the hardest-worked plastic is in the zone skipped beside the
 panel (1.4 to 3.1 times the reported limit), and the same hook resting on a glass block by contact gave 283 N tugged and
 629 N down on its side ([validation/README.md](../validation/README.md)). Use the case to rank orientations and changes.

@@ -3,7 +3,7 @@ bounds and the screw holes `layerwise inspect` finds. `layerwise expand case.jso
 
 Words used in the parameters: a face is "x max", "z min", ... (a side of the part's bounding box); a direction is
 "-z", "+x", ...; an axis is "x", "y" or "z". Distances are in mm. `force` is the total load in newtons (default 100).
-docs/load-cases.md says what each case stands for and why these ten were chosen."""
+docs/load-cases.md says what each case stands for and why these twelve were chosen."""
 import difflib, json, math, os, numpy as np, trimesh
 
 AX = {"x": 0, "y": 1, "z": 2}

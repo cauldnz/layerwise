@@ -18,60 +18,64 @@
   sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
   the cases.
 - `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
-- `sag_mm`: how far the loaded region moves along the load at `applied_load_N`. The model is linear, so it scales
-  with load. It is the stiffness number: a change can leave strength alone and still make the part sag more.
-- `strength.median.first_failure_N`: predicted static load at first failure. It is read at the 99.8th percentile of
-  the checked elements, so a single sharp corner or grid step does not set the answer; `worst_element_N` is that
-  single worst element, and `elements_past_failure_at_quoted_load` says how many are past the limit at the quoted load.
-- `p25`, `p75`: the same with weak and strong layer adhesion. `tds` uses the filament maker's datasheet, the
-  optimistic end. If all four match, in-layer strength governs and layer adhesion is not the limit.
+- `sag_mm` is the mean absolute displacement of loaded nodes along the resultant load direction
+  at `applied_load_N`. Compare at the same working load.
+- `scaling_warning` flags contact pairs with an initial gap. Solve at each load of interest.
+  A gap can close and change the stiffness, invalidating extrapolated loads and reactions.
+  `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
+- `strength.median.first_failure_N` is an estimate based on the checked cells. The solver takes
+  the 99.8th percentile of positive failure indices separately for in-layer and between-layer failure.
+  It divides the applied load by the larger percentile. `worst_element_N` uses the highest individual
+  index. `elements_past_failure_at_quoted_load` counts cells already above their limit.
+- `p25` and `p75` vary assumed layer adhesion. They don't give a confidence interval for a print.
+  `tds` uses datasheet tensile strength where available. A fully specified custom material can give
+  identical results at every level. Check `governs` to identify the limiting mode.
 - `strength.<level>.governs`: `between layers` means the layers are being pulled or sheared apart. Try another orientation first.
-  `in-layer` means the plastic itself is the limit. Add section, move material away from the bend, or shorten the arm.
-- `weakest_spot_N` and `weakest_spot_at_mm`: the load at which the weakest small place reaches its limit, from the
-  failure index averaged over a ball two cells in radius. `first_failure_N` is a percentile over the whole part and
-  cannot see a weak place only a few cells across; this can. When you thicken a hot spot, this is the number that
-  should rise, and `compare` has a row for it. Use it at one grid size only: it rises as the grid is refined. The
-  summary line prints it when it is under 0.8 of first failure.
+  `in-layer` means the plastic itself is the limit. Try a thicker section at the bend or a shorter arm.
+- `weakest_spot_N` and `weakest_spot_at_mm` identify a local weakness that the percentile may miss.
+  The solver averages each index over checked cells within `min(2*h, 1.5 mm)`. Compare at the same
+  grid size. The summary flags a spot below 80% of the headline load.
 - `first_failure_at`: where the headline comes from, up to three clusters of the elements at its percentile level
   with each one's share. Each hot spot says `sets_headline` (it lies in one of them) and carries its own `spot_N`.
-  A hot spot with `sets_headline` false will not move first failure when you strengthen it; its `spot_N` will.
+  After changing a hot spot, check both its local result and the overall result.
 - `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
   of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
-- `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Scale it to the failure load to see
-  what each screw has to hold.
-- `sustained_load_N`: one third of the static figure, a rule of thumb for loads left on. Plastic creeps.
-- `buckling_N` below about twice the first-failure load means a member is too slender.
+- `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Check each fixing at the working load.
+- Older files included `sustained_load_N` (static load divided by three). This field has been removed. The solver has no creep model.
+- `buckling_N` estimates elastic buckling with the solved contact patch held fixed. A value below twice the failure estimate warrants a closer look. That threshold is a screening rule.
 - `hot_spots`: up to five places working hardest, with position, part and whether layers or plastic govern there. Put
   material here, or take load away from here.
-- `idle_share_of_shell`: the share of solid plastic working at under a tenth of the peak. High means mass to remove.
+- `idle_share_of_shell`: the share of solid plastic working at below a tenth of the 99.8th percentile of the checked failure indices. Check other loads and functional requirements before removing material.
 - `smooth_score_N`: a strength score averaged over the whole part. It moves smoothly with small design changes where
   `first_failure_N` can jump, so use it to tell whether a small change helped. It is not a failure load.
 - `sensitivity`: where to change the part next, on a coarse grid of blocks (about `block_mm`, a sixth of the longest
-  side unless the case sets it; each axis is cut into whole equal blocks, so the result lists three sizes). `add` lists the regions where a gram buys the most: each has its box in mesh coordinates,
+  side unless the case sets it; each axis is cut into whole equal blocks, so the result lists three sizes). `add` lists candidates for reinforcement. Each has its box in mesh coordinates,
   part, plastic mass, share of the strain energy, `energy_per_mass` (1 = the part's average) and `peak_utilisation`
   (1 = at the limit at the first-failure load). `remove` lists regions under a quarter on both that hold no support
   or load: thin or hollow these. The maps draw both, and `sensitivity_build_<axis>.json` has every block. The sums are
   made twice, the second time with the blocks moved half a block; a region only one of the two finds is listed under
-  `unstable`, not as advice. The place is firm; the box edges and the energy share still depend on the blocks. Plastic in
-  neither list is doing average work: adding there costs mass for little, cutting there costs strength.
+  `unstable`, not as advice. The box boundaries and energy fractions can still change substantially.
+  Check a proposed edit by rerunning the model.
 - `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
   grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
   under each orientation's summary line, as percentages). This is the noise that matters
   when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
-  of a design, or give `compare` the two case files and it does. Measure it: do not assume it. On eleven example
-  cases first failure moved 1 to 16% (4% at the middle), and the two worst were parts held or loaded on a thin band
+  of a design, or give `compare` the two case files and it does. On eleven example
+  cases first failure moved 1 to 16% (median 4%), and the two worst were parts held or loaded on a thin band
   of nodes, whose size changes as the grid moves. Sliced runs can move more: 6 to 16% on eight cases, against 3 to 13%
   unsliced. Without a measured figure `compare` says "not judged" for the grid's numbers and gives no verdict on them.
   Not yet for a sliced assembly: use `--grid-spread` there.
 - `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
-  between two grid sizes, a cautious floor that `compare` uses when there is no `grid_shift`.
-- How `compare` judges mass: from G-code (`mass_source: gcode` on both) it is exact to 0.5%. From the grid at one
-  `h`, B is called lighter when both its grid mass and its CAD volume went down, whatever the noise figure says, and
+  between two grid sizes, an alternative estimate that `compare` uses when there is no `grid_shift`.
+- How `compare` judges mass: from G-code (`mass_source: gcode` on both) the comparison uses a 0.5% tolerance. From the grid at one
+  `h`, B is called lighter when its grid mass falls and its CAD volume drops by more than 0.05%, and
   "lighter with strength within noise" is reported as better per gram.
 - `contact`: how many face pairs ended up touching, and the force across them.
 
-The numbers are for ranking designs and finding the next change, not for rating a part. Change one thing, rerun at
-the same `h`, and compare.
+When comparing case files, `compare` checks the case, mesh files and any supplied G-code against cached
+inputs in `results/<case name>/`. It can't detect changes to an installed slicer, material database or solver.
+Rerun explicitly into separate directories after changing those. Passing two results files compares them as saved.
+If grid sensitivity is missing, rerun the baseline with `--grid-shift` (or `--grid-spread` for sliced assemblies).
 
 ## The pictures
 
@@ -89,7 +93,7 @@ picture with its `spot_N` and whether it sets first failure. Spots one behind an
 diamond marks `weakest_spot_at_mm`. Boxes tagged `add` are where to add plastic, `remove` where plastic is doing little.
 Check the red is where the part is thin or the layers are being pulled apart, not at a support.
 
-**`view_build_<axis>.html`** is the same result in 3D, in one file that opens in any browser. Drag to turn it, pinch
+**`view_build_<axis>.html`** is the same result in 3D, in one HTML file. Drag to turn it, pinch
 or scroll to zoom, and use the slider to cut it open along x, y or z. It carries the same marks, with each support's
 force at the first-failure load. Give it to the user when they want to look for themselves.
 

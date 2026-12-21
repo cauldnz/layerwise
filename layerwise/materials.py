@@ -18,7 +18,7 @@ as datasheets do; fea.resolve_material and describe() convert.
 Used only where G-code gives a cell one bead direction ("bead": true): Ey, Yt, Sy, the stiffness, tensile strength and
 shear strength across neighbouring beads within one layer. Nothing in our data measures them, so they default to the
 across-layer figures Ez, Zt, S. A dict without them gets the same defaults.
-Extra fields (information for the caller, the solver ignores them): Sp, sustained_factor, creep_60s_factor,
+Extra fields (information for the caller, the solver ignores them): Sp, creep_60s_factor,
 heat_limit_C, torque_layer_ratio, family, level, anchor, provenance, warnings.
 """
 import csv, os
@@ -64,7 +64,6 @@ RHO = {"ABS": 1.05e-3, "ASA": 1.05e-3, "PC": 1.20e-3}
 NU = 0.38                      # Poisson's ratio
 GZ_FACTOR = 0.85               # interlayer shear modulus as a share of the isotropic value from Ez
 VON_MISES = 3 ** -0.5          # in-layer shear strength / tensile strength
-SUSTAINED = 1 / 3              # rule of thumb: sustained load = static / 3
 EZ_RATIO = {"plain": (1580.0 / 1790.0, "Bambu PETG Basic TDS bending moduli Z / X-Y (PLA Basic gives 2370 / 2750)"),
             "fibre": (1680.0 / 2890.0, "Bambu PETG-CF TDS bending moduli Z / X-Y")}
 
@@ -115,13 +114,12 @@ def _datasheet(family, level, rho):
     if rho is None: rho = float(a["rho"]); prov["rho"] = src
     else: prov["rho"] = "caller"
     prov["creep_60s_factor"] = prov["torque_layer_ratio"] = "no data"; prov["heat_limit_C"] = f"no data. Datasheet HDT: {a['hdt_045']:g} C at 0.45 MPa, {a['hdt_18']:g} C at 1.8 MPa" if a.get("hdt_045") else "no data"
-    prov["sustained_factor"] = "ASSUMED 1/3 of the static first-failure load for loads left on (rule of thumb)"
     for k_, z in (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S")): prov[k_] = f"ASSUMED = {z}: a bead is taken to bond to its neighbour in the layer no better than to the layer below. Not measured"
     prov["nu"] = "ASSUMED 0.38"; prov["Gz_factor"] = "ASSUMED 0.85 of Ez / (2 (1 + nu))"
     warn.append(f"datasheet figures only: the layer strengths are the {DEFAULT_TDS[family]} sheet's, marked down by PETG's measured shortfall. Measured layer adhesion for {family} is in MyTechFun's table, "
                 "for his Patreon supporters (patreon.com/mytechfun); then `layerwise materials import <workbook.xlsx>`")
     if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
-    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S, sustained_factor=SUSTAINED, creep_60s_factor=None, heat_limit_C=None, torque_layer_ratio=None,
+    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S, creep_60s_factor=None, heat_limit_C=None, torque_layer_ratio=None,
                 family=family, level=level, anchor=DEFAULT_TDS[family], source=f"datasheet ({DEFAULT_TDS[family]})", provenance=prov, warnings=warn)
 
 def available():
@@ -210,7 +208,6 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     c60, n, src = _get(family, "defl_60s_ratio_10kg")
     creep60 = round(1 / c60, 3) if c60 else None
     prov["creep_60s_factor"] = f"1 / {c60}. {MYTECHFUN}: {src} median of bending deflection at 60 s / at 1 s under 10 kg, n = {n}. Multiply Ep and Ez by it for a one-minute hold. Says nothing about days" if c60 else "no data"
-    prov["sustained_factor"] = "ASSUMED 1/3 of the static first-failure load for loads left on (rule of thumb). MyTechFun's creep-day readings rank families but their zero and geometry are not documented, so no factor is derived from them"
     ht, n, src = _get(family, "deform_temp_c")
     prov["heat_limit_C"] = f"{MYTECHFUN}: {src} median 'deform temp' (first movement of a loaded test piece as it is heated; his own test, not HDT), n = {n}" if ht else "no data"
     if a and a.get("hdt_045"): prov["heat_limit_C"] += f". Datasheet HDT for comparison: {a['hdt_045']:g} C at 0.45 MPa, {a['hdt_18']:g} C at 1.8 MPa"
@@ -219,7 +216,7 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
 
     return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S,
-                sustained_factor=SUSTAINED, creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
+                creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
                 family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
 
 
@@ -228,7 +225,7 @@ UNITS = dict(Ep="MPa", Ez="MPa", Ey="MPa", Xt="MPa", Zt="MPa", S="MPa", Yt="MPa"
 def describe(m):
     """Plain-text table of a material dict: value, unit and source per field. Density is shown in g/cm3, the unit a
     case file takes, so a figure copied from here into a case is right."""
-    keys = ["Ep", "Ez", "Ey", "nu", "Gz_factor", "Xt", "Zt", "S", "Yt", "Sy", "Sp", "rho", "creep_60s_factor", "sustained_factor", "heat_limit_C", "torque_layer_ratio"]
+    keys = ["Ep", "Ez", "Ey", "nu", "Gz_factor", "Xt", "Zt", "S", "Yt", "Sy", "Sp", "rho", "creep_60s_factor", "heat_limit_C", "torque_layer_ratio"]
     out = [f"{m['family']}, level {m['level']}, anchor {m['anchor']}, source: {m.get('source', 'custom')}"]
     for k in keys:
         v = m[k] * 1000 if k == "rho" and m[k] is not None else m[k]; out.append(f"  {k:18s} {'-' if v is None else f'{v:.4g}':>8s} {UNITS.get(k, ''):5s}  {m['provenance'].get(k, '')}")

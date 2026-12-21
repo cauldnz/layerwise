@@ -12,13 +12,19 @@ mesh, _ = load(os.path.join(here, "l_bracket.stl")); mat = materials.material("P
 pr = dict(fea.PRINT); pr.update(cs["print"]); pr["infill_E"] = round(0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2, 3)
 b = "xyz".index(sys.argv[1]) if len(sys.argv) > 1 else 1
 
-def failure(sig, shell, ok, w):
-    """first-failure load from element stresses, the way case.py reads it (99.8th percentile of shell elements, by volume)."""
+def failure(sig, shell, ok, w=None):
+    """Use the production percentile for voxels and weight unequal tetrahedra by volume."""
     p, q = [a for a in range(3) if a != b]; sh = {(0, 1): 3, (1, 2): 4, (0, 2): 5}
     sn = sig[:, b]; tau = np.hypot(sig[:, sh[tuple(sorted((b, p)))]], sig[:, sh[tuple(sorted((b, q)))]])
     s1 = (sig[:, p] + sig[:, q]) / 2 + np.hypot((sig[:, p] - sig[:, q]) / 2, sig[:, sh[(p, q)]])
     fin = np.maximum(s1, 0) / mat["Xt"]; fil = np.hypot(np.maximum(sn, 0) / mat["Zt"], tau / mat["S"]); m = shell & ok
-    a = ccx.weighted_percentile(fin[m], w[m], 99.8); c = ccx.weighted_percentile(fil[m], w[m], 99.8)
+    if w is None:
+        result = C.first_failure(dict(fi_in=fin, fi_il=fil), m, P)
+        return result["first_failure_N"], result["governs"]
+    def percentile(index):
+        positive = m & (index > 0)
+        return ccx.weighted_percentile(index[positive], w[positive], 99.8) if positive.any() else 0.0
+    a, c = percentile(fin), percentile(fil)
     return P / max(a, c), "between layers" if c >= a else "in-layer"
 
 rows = []
@@ -28,11 +34,14 @@ for h in (1.5, 1.0, 0.75):
     fixed = np.concatenate([3 * np.nonzero(ms)[0] + d for d in range(3)]); cd = 3 * np.nonzero(mw)[0]; tip = 3 * np.nonzero(ml)[0] + 2
     F = np.zeros(3 * M.nn); F[tip] = -P / ml.sum()
     t = time.time(); u = M.solve(fixed, F, contact=(cd, -1.0, cd[:0]), tol=1e-9); t1 = time.time() - t; r = M.indices(u)
-    ok = ~(cKDTree(M.X[ms | mw | ml]).query(M.ec, distance_upper_bound=2.5)[0] < np.inf); w = np.ones(len(M.en))
-    f1, g1 = failure(r["sig"], M.scale == 1.0, ok, w); rows.append((f"ours, {h} mm voxels", len(M.en), u[tip].mean(), f1, g1, t1))
-    if h >= 1.5:
+    # Use the same exclusion mask for both solvers so the comparison isolates stress differences.
+    ok = cKDTree(M.X[ms | ml]).query(M.ec)[0] >= cs.get("exclude_radius", 2.5)
+    bearing = mw & M.act[0::3]
+    ok &= ~bearing[M.en].any(axis=1)
+    f1, g1 = failure(r["sig"], M.isshell, ok); rows.append((f"ours, {h} mm voxels", len(M.en), u[tip].mean(), f1, g1, t1))
+    if h >= 1.0:
         t = time.time(); u2, S2, _ = ccx.same_mesh(M, fixed, F, wall=ccx.voxel_wall(M, np.nonzero(mw)[0], 0, 1)); t2 = time.time() - t
-        f2, g2 = failure(S2, M.scale == 1.0, ok, w); rows.append((f"CalculiX, same {h} mm voxels", len(M.en), u2[tip].mean(), f2, g2, t2))
+        f2, g2 = failure(S2, M.isshell, ok); rows.append((f"CalculiX, same {h} mm voxels", len(M.en), u2[tip].mean(), f2, g2, t2))
     print(rows[-1], flush=True)
 
 import gmsh
@@ -57,7 +66,9 @@ for size in (2.0, 1.5):
     sets = {"SHELL": np.nonzero(shell)[0], "INFILL": np.nonzero(~shell)[0]}
     mats = {"SHELL": ccx.engineering_constants(mat, b), "INFILL": ccx.engineering_constants(mat, b, pr["infill_E"])}
     t = time.time(); U, S, act = ccx.push_only(p, X, tets, "C3D10", sets, mats, fixed, np.zeros(3 * len(X)), np.nonzero(mw & ~ms)[0], 0, 1, 4, pressure=(lf, P / area), log=lambda *a: None); t3 = time.time() - t
-    ok = ~(cKDTree(X[ms | mw | ml]).query(cen, distance_upper_bound=2.5)[0] < np.inf); f3, g3 = failure(S, shell, ok, vol)
+    ok = cKDTree(X[ms | ml]).query(cen)[0] >= cs.get("exclude_radius", 2.5)
+    ok &= ~act[tets].any(axis=1)
+    f3, g3 = failure(S, shell, ok, vol)
     mass = mat["rho"] * (vol[shell].sum() + pr["infill"] * vol[~shell].sum())
     rows.append((f"CalculiX, {size} mm quadratic tets", len(tets), U[ml, 2].mean(), f3, g3, t3)); print(rows[-1], f"mass {mass:.2f} g, load area {area:.1f} mm2", flush=True)
 

@@ -2,60 +2,64 @@
 
 ## FEA, from scratch
 
-A beam has a textbook formula. A bracket with a fillet, two screw holes and a hollow leg doesn't, and that's what
-finite element analysis is for. You cut the part into lots of small pieces simple enough to handle on their own. Each
-one is a little block that stretches and shears in a known way when its corners move, and neighbouring blocks share
+For the L-bracket we need to know how much the shelf moves and what happens around the screw hole.
+We divide the bracket into small elements. Each one is a little block that stretches and shears in a known way when its corners move, and neighbouring blocks share
 corners, so they have to move together. You hold the corners where the screws are, push on the ones where the load
 goes, and write down that at every corner the forces from all the blocks touching it have to balance. That's tens of
 thousands of equations for a typical part, and solving them tells you how far every corner moved.
 
 From how much each block got stretched you get its strain, and from the strain and the material's stiffness its
-stress, the force per square millimetre (MPa) inside the plastic. Compare that with what the plastic can stand and you
-know where it gives out first, and at what load. The maths is old and well understood. Most of the skill is in the
-inputs: the shape of the blocks, how the part is really held, and the material figures.
+stress, the force per square millimetre (MPa) inside the plastic. The result depends on where you put the loads
+and how much movement you allow at the fixings. In the [shelf bracket example](../validation/),
+changing which elements we checked near the wall roughly halved the predicted failure load.
 
 ## What's different about a print
 
-General-purpose FEA tools treat a part as one solid lump of the same material all the way through. A print isn't
-that. It's two to six walls round the outside, a few solid layers top and bottom, and inside mostly air with a thin
-lattice of infill. And it's built up in layers, which stick to each other far less well than the plastic holds
-together along a line. For PETG the bond between layers keeps about half the plastic's tensile strength. A lot of
-printed parts that should be strong snap cleanly along a layer line, and an ordinary FEA run won't see it coming.
+A solid model with the same properties in every direction misses the hollow centre of the print
+and the weaker bond between layers. You can model both in a general-purpose FEA package.
+Here the print settings or G-code supply the wall and skin distribution, and the material axes
+follow the build orientation. For the supplied PETG data, tensile strength across layers is
+roughly half the in-layer value.
 
 layerwise fills the mesh with little cubes on a grid, usually 0.5 to 1.5 mm across. Cubes are crude at curved
 surfaces, which come out stepped, but they line up with the way a slicer thinks, in layers and lines, so each cube can
-be told what's in it. When a slicer is installed, layerwise slices the part and reads the G-code back. A cube that is
-all wall gets full stiffness, one in the infill gets a small fraction of it, and the ones in between get a mix. With
-no slicer it estimates the walls and infill from your settings.
+be told what's in it. With the Rust core and a slicer installed, layerwise reads the G-code
+and estimates the fraction of each cell occupied by walls and skins. Otherwise it estimates the
+shell from the wall count, line width and solid layers.
+
+Sparse infill contributes stiffness without modelling each strand. For infill fraction `f`, the
+default stiffness relative to solid material is `min(1, 0.5*f + 1.6*f*f)`, about 11% at 15% infill.
+This is a modelling assumption. It can't distinguish the stiffness of two patterns at the same
+effective density. In sliced cells the solver blends shell and infill stiffness by wall and skin
+fraction, rounded to discrete steps. The strength check includes cells with at least 25% shell
+after rounding and cells at full stiffness. It doesn't check individual sparse infill strands.
 
 Each cube's stiffness and strength also depend on which way the layers run through it. Strength gets checked twice,
 along the layers against the plastic's own strength and between them against the layer bond in pull and in shear, and
-whichever goes first is what the result reports as `in-layer` or `between layers`. That one word is often the most
-useful thing in the output, because "between layers" usually means try printing it another way up.
+whichever goes first is what the result reports as `in-layer` or `between layers`. If the layers separate, try rotating the part.
 
-The headline failure load isn't the single worst cube. On a grid of cubes, the stress at a sharp inside corner keeps
-climbing as the cubes get smaller and never settles on a real number, so the headline is the load at which the worst
-0.2% of the checked plastic reaches its limit. A separate figure, `weakest_spot_N`, catches the case where one small
-place is the real problem.
+A sharp corner can make the peak stress depend heavily on cell size. For each failure mode we
+take the 99.8th percentile of its positive indices in the checked cells. The larger of the two
+sets the reported load. Some cells can already exceed their limit at that load.
+[Reading the results](results.md) explains how to check for a local weakness.
 
-## Why one run at 100 N is enough
+## When can you scale a result?
 
-The model is linear: double the load and every stress doubles. So you run it once at a convenient load, see how close
-the worst plastic is to its limit, and scale. That's also its main limit. It can't follow a part through a big bend,
-see it slip off a hook, or watch plastic creep under a shelf of books over a year.
+For small displacements under proportional loading with unchanged, zero-gap constraints, doubling
+the force doubles the stress. You can run the bracket at 100 N and scale the result.
+A wall can push on the bracket but can't pull it back. The solver iterates to find which nodes
+bear against it and which lift away.
 
-Some supports aren't linear, though. A wall behind a bracket can push but not pull, so where the bracket tries to lift
-away, the wall has to let go. layerwise handles that by solving, freeing the bits of wall that are pulling, and solving
-again until nothing changes. Parts pressing on each other work the same way. It's why a case with a wall or contact
-takes several times longer than one without.
+If a clip closes a gap, the part can stiffen suddenly. Even after contact, the deflection includes
+the travel needed to close the gap. Solve at each working load. Don't scale reactions or treat
+the extrapolated failure load as reliable when `scaling_warning` appears. The model doesn't
+follow large rotations, a hook slipping off a bar or a shelf creeping under load over time.
 
 ## How it's checked
 
-The validation scripts write layerwise's models out for [CalculiX](http://www.calculix.de), an established open-source
-FEA code, and CalculiX gives the same displacements and stresses to seven digits. On CalculiX's own finer mesh of curved
-elements the answers differ by about what you'd expect between two different meshes of the same part. Buckling is
-checked against Euler's formula for a column, and the mass against the designers' own slicers. The record is in
-[validation/](../validation/).
+The [validation record](../validation/) compares the L-bracket with CalculiX on the same voxels
+and on an independent tetrahedral mesh. In the historical y-up check, predicted sag varied from
+8.0 to 9.1 mm on the voxel grids and 8.5 to 8.7 mm on the tetrahedral meshes.
 
 None of that checks the material figures or the failure rule against a part actually breaking. Until there's a test
 rig doing that, use the numbers to rank designs and orientations, and treat the absolute values as rough.

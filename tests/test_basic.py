@@ -247,6 +247,10 @@ def test_parts_case_with_own_settings(tmp_path):
     r = C.run(cs, str(tmp_path), log=lambda *x: None)[0]; p = r["parts"]
     assert p["block"]["build_axis"] == "x" and p["pad"]["build_axis"] == "z" and p["pad"]["material"] == "custom" and p["pad"]["mass_g"] == pytest.approx(1.2e-3 * 1200, rel=1e-6)
     assert r["mass_g"] == pytest.approx(p["block"]["mass_g"] + p["pad"]["mass_g"], abs=0.02) and r["contact"]["force_N"] == pytest.approx(100, rel=1e-2)
+    assert "scaling_warning" not in r
+    spring = dict(type="spring", k=[0, 0, 10], where=cs["loads"][0]["where"])
+    gap = C.run(dict(cs, supports=cs["supports"] + [spring], contact={"clearance": 0.01}), str(tmp_path), log=lambda *x: None)[0]
+    assert "Closing a gap" in gap["scaling_warning"]
 
 def _block(tmp_path):
     import trimesh
@@ -305,7 +309,7 @@ def test_compare(tmp_path, capsys):
     assert "+15.0%" in line("first failure") and "5%" in line("first failure") and line("first failure").endswith("B better")       # measured spread used
     assert line("sag").endswith("within grid noise") and line("mass").endswith("not judged: noise not measured") and "moved 20 mm" in line("hot spot")   # issue 73: no verdict from a default floor
     assert "B is better on first failure" in t and "measured grid_spread" in t
-    assert "noise: not measured" in compare.compare([b], [b]) and "Not judged (" in compare.compare([b], [b]) and "Neither" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
+    assert "noise: not measured" in compare.compare([b], [b]) and "Not judged (" in compare.compare([b], [b]) and "Inconclusive" in compare.compare([b], [b]) and "grids differ" in compare.compare([a], [dict(b, grid_mm=2.0)])
 
 def test_compare_runs_case_files(tmp_path):
     from layerwise import compare
@@ -848,3 +852,45 @@ def test_sliced_is_the_default(monkeypatch):
     c.pop("slice", None); c["build_axis"] = "z"; said = []
     monkeypatch.setenv("LAYERWISE_SLICER", "off"); r = C.run(dict(c, h=3.0), here, log=said.append)[0]
     assert "gcode" not in r and any('"slice": false' in x for x in said)
+
+
+def test_compare_rechecks_geometry(tmp_path):
+    import trimesh
+    from layerwise import compare
+    p = _l_bracket(tmp_path)
+    original = compare.results(p, log=None)[0]
+    assert "sustained_load_N" not in original
+    mesh = tmp_path / "l_bracket.stl"
+    before = mesh.stat()
+    part = trimesh.load(mesh)
+    part.apply_scale([1, 1.1, 1])
+    part.export(mesh)
+    os.utime(mesh, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert compare.results(p, log=None)[0]["mass_g"] != original["mass_g"]
+    mesh.unlink()
+    with pytest.raises(ValueError, match="l_bracket.stl"):
+        compare.results(p, log=None)
+
+
+def test_compare_tracks_nested_inputs(tmp_path):
+    from layerwise import compare
+    case = {"parts": [{"mesh": "body.stl"}], "load_cases": [{"gcode": "print.gcode"}]}
+    path = tmp_path / "case.json"
+    path.write_text(json.dumps(case))
+    files = [tmp_path / name for name in ("body.stl", "print.gcode")]
+    for file in files:
+        file.write_text("a")
+    for file in files:
+        previous = compare._inputs(path, case)
+        file.write_text("b")
+        assert compare._inputs(path, case) != previous
+
+
+def test_compare_does_not_extrapolate_through_a_gap():
+    from layerwise import compare
+    a = _res(scaling_warning="gap", grid_shift={"sag_mm": 0.01, "first_failure_N": 0.01})
+    b = _res(sag_mm=3, applied_load_N=200, strength={"median": {"first_failure_N": 400}})
+    report = compare.compare([a], [b])
+    assert "not judged: extrapolation across a gap" in report
+    assert "not judged: use the same load" in report
+    assert "A is better on sag" in compare.compare([a], [dict(b, applied_load_N=100)])
