@@ -341,7 +341,6 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             if res["excluded_peak"]["utilisation"] > 1.2 and beside["kind"] == "push_only":      # beside a screw or a clamp the peak is the rigid support's own doing; beside a bearing surface it may be real
                 res["excluded_peak"]["warning"] = (f"the highest stress in the part is inside the zone skipped beside '{beside['name']}', at {res['excluded_peak']['utilisation']:.1f} times the reported limit. "
                                                    "If that support or load bears on the part over an area in real life, the weak place may be there and the quoted load too high.")
-                log("  WARNING: " + res["excluded_peak"]["warning"])
         res["strength_to_weight_N_per_g"] = round(med["first_failure_N"] / max(res["mass_g"], 1e-9), 1)
         if case.get("buckling"):
             try: f, _ = M.buckling(); res["buckling_N"] = round(f * P, 1)

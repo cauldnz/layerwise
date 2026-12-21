@@ -163,7 +163,7 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   run into its own folder under the results, with its own `setup.png` and maps. The top `results.json` then gives,
   per build orientation, every case's first failure and `load_factor` (first failure over the load that case was
   given), names the `governing_load_case` (the lowest factor) and carries its numbers as the headline, so `compare`
-  judges on it. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
+  judges on it. The summary line is the governing case's, then every other case's factor. `sensitivity` there is the envelope: add where any case wants it, remove only where every case can
   spare it. Give each case the load it really sees, since the factors are compared.
 - `"keep": [selector, ...]` marks plastic that has a job this load case does not show (a lip that stops something
   sliding off, a hook tip). Blocks touching it are never listed under `remove`, and it is drawn on the pictures.
@@ -255,7 +255,8 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   `unstable`, not as advice. The place is firm; the box edges and the energy share still depend on the blocks. Plastic in
   neither list is doing average work: adding there costs mass for little, cutting there costs strength.
 - `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
-  grid moved a quarter of a cell and records how far each number moved, as a fraction. This is the noise that matters
+  grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
+  under each orientation's summary line, as percentages). This is the noise that matters
   when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
   of a design. A part with flat faces lined up with the grid barely moves (the L-bracket: 0.1% on mass, up to 2% on
   first failure); curved parts move more (2 to 6% on mass, up to 3% on first failure, 4 to 11% on sag). Not for

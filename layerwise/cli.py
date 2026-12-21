@@ -15,6 +15,21 @@ def each_case(case, base, absolute=False):
         if absolute and "gcode" in sub: sub["gcode"] = os.path.abspath(os.path.join(base, sub["gcode"]))
         yield nm, sub
 
+def headline(r):
+    """What every summary line starts with: the orientation, whether it was sliced, whether it needs supports."""
+    sup = (format(r["support_mass_g"], "g") + " g of them" if r.get("needs_supports_from") == "slicer" else format(r["overhang_area_mm2"], "g") + " mm2 of overhang") if r.get("needs_supports") else ""
+    return f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{f' (NEEDS SUPPORTS: {sup})' if sup else ''}: {r['mass_g']} g"
+
+def tail(r):
+    """And ends with, then the lines under it: the warning, and how far the numbers moved when the grid did."""
+    from . import compare as X
+    pc = lambda v: f"{v:.1%}" if v < 0.01 else f"{v:.0%}"; moved = lambda g: ", ".join(f"{label.split(',')[0]} {pc(g[k])}" for k, label, _, _ in X.METRICS if k in g)
+    out = [(f", prints in {r['print_time_min']:.0f} min" if r.get("print_time_min") else "") + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else "")]
+    if "warning" in r.get("excluded_peak", {}): out.append("  WARNING: " + r["excluded_peak"]["warning"])
+    if "grid_shift" in r: out.append(f"  grid shift, build {r['build_axis']}: " + moved(r["grid_shift"]))
+    if "grid_spread" in r: out.append(f"  grid spread (h {r['grid_spread']['h_mm'][0]:g} and {r['grid_spread']['h_mm'][1]:g} mm), build {r['build_axis']}: " + moved(r["grid_spread"]))
+    return "\n".join(out)
+
 def run_cases(a, case, base, out):
     """Several load cases on one part (`"load_cases": [...]`): each is run as its own case into out/<name>/, then the
     results are put together per build orientation. The load factor of a case is its first-failure load over the load it
@@ -46,8 +61,9 @@ def run_cases(a, case, base, out):
                                   remove=[dict(q, verdict=f"remove here: {q['mass_g']:.2f} g doing little in every load case") for q in sorted(env, key=lambda q: -q["mass_g"]) if q["spare"] and q["mass_g"] >= floor][:3])
         out_list.append(top)
     json.dump(out_list, open(os.path.join(out, "results.json"), "w"), indent=1)
-    for r in [] if a.no_summary else out_list:
-        print(f"build {r['build_axis']}: {r['mass_g']} g; " + "; ".join(f"{nm}: first failure {q['first_failure_N']} N at {q['applied_load_N']:g} N applied (x{q['load_factor']:.2f}), {q['governs']}" for nm, q in r["load_cases"].items()) + f". Governs: {r['governing_load_case']}")
+    for r in [] if a.no_summary else out_list:                               # the single-case line, for the case that governs, then every other case's factor
+        s = r["strength"]; g = r["governing_load_case"]; L = r["load_cases"]; rest = "".join(f"; {nm} x{q['load_factor']:.2f}" for nm, q in L.items() if nm != g); end = tail(r).split("\n")
+        print(f"{headline(r)}, governs {g}: first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}) at {L[g]['applied_load_N']:g} N applied (x{L[g]['load_factor']:.2f}), {s['median']['governs']}" + "\n".join([end[0] + rest] + end[1:]))
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"), "and one folder per load case")
     return 0
 
@@ -97,12 +113,13 @@ def call(argv=None):
     from . import case as C, plot, view3d, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     if "load_cases" in case: return run_cases(a, case, base, out)
+    log = (lambda *x: None) if a.quiet else print
     name = os.path.basename(base) + "/" + os.path.basename(a.case); png = os.path.join(out, "setup.png")
     def on_setup(S): plot.setup(S, png, f"{name}: supports and loads as placed, before solving ({S['grid_mm']} mm grid)")   # written before the solve, so a run that is stopped still leaves it
     if a.dry_run:
-        r = C.run(case, base, log=(lambda *x: None) if a.quiet else print, dry_run=True, on_setup=on_setup)[0]; print(plot.table(r.pop("_setup")))
+        r = C.run(case, base, log=log, dry_run=True, on_setup=on_setup)[0]; print(plot.table(r.pop("_setup")))
         json.dump(r, open(os.path.join(out, "setup.json"), "w"), indent=1); print(f"Nothing was solved. Look at {png} before running."); return 0
-    res = C.run(case, base, log=(lambda *x: None) if a.quiet else print, on_setup=on_setup)
+    res = C.run(case, base, log=log, on_setup=on_setup)
     for r in res:
         scale = r["strength"]["median"]["first_failure_N"] / max(r["applied_load_N"], 1e-9)
         head = f"{name}, {r['applied_load_N']:g} N applied"; view = case.get("view")
@@ -111,17 +128,21 @@ def call(argv=None):
         view3d.write(r, os.path.join(out, f"view_build_{r['build_axis']}.html"), scale=scale, title=head)                      # the same result in 3D: turn it, zoom, cut it open
         if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
-    if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare
-        for r, r2 in zip(res, C.run(dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base, log=lambda *x: None)): r["grid_spread"] = X.spread(r, r2)
+    def again(why, key, **kw):                                               # a second solve of every orientation: said before it starts, and its time goes on the orientation's total
+        log(f"running again {why}: about as long again")
+        for r, r2 in zip(res, C.run(log=lambda *x: None, **kw)):
+            r[key] = X.spread(r, r2); r["total_s"] = round(r["total_s"] + r2["total_s"], 1); log(f"  build {r['build_axis']} took {r['total_s']:.0f} s with both solves")
+    if a.grid_spread: again(f"on a grid {a.grid_spread:g} times coarser (--grid-spread)", "grid_spread", case=dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base=base)   # how far each metric moves is the noise floor for compare
     if a.grid_shift:                                                         # the same grid size, moved a quarter of a cell: what two designs compared at one h actually share
         if any("gcode" in r for r in res): print("--grid-shift skipped: a sliced run takes its grid from the G-code. Sliced mass is exact; use --grid-spread for the rest.")
         else:
-            for r, r2 in zip(res, C.run(case, base, log=lambda *x: None, shift=0.25)): r["grid_shift"] = {k: v for k, v in X.spread(r, r2).items() if k != "h_mm"}
+            again("with the grid moved a quarter cell (--grid-shift)", "grid_shift", case=case, base=base, shift=0.25)
+            for r in res: r["grid_shift"].pop("h_mm")
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
-    for r in [] if a.no_summary else res:
-        s = r["strength"]; print(f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{' (NEEDS SUPPORTS: ' + (format(r['support_mass_g'], 'g') + ' g of them' if r.get('needs_supports_from') == 'slicer' else format(r['overhang_area_mm2'], 'g') + ' mm2 of overhang') + ')' if r.get('needs_supports') else ''}: {r['mass_g']} g, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, "
-                                 f"{r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + (f", prints in {r['print_time_min']:.0f} min" if r.get("print_time_min") else "") + (f", buckling {r['buckling_N']} N" if "buckling_N" in r else "") + (f", natural frequencies {r['modal']['frequencies_Hz']} Hz" if "modal" in r else ""))
-        if "warning" in r.get("excluded_peak", {}): print("  WARNING: " + r["excluded_peak"]["warning"])
+    for r in res:
+        s = r["strength"]
+        if not a.no_summary: print(f"{headline(r)}, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, {r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + tail(r))
+        elif "warning" in r.get("excluded_peak", {}): log("  WARNING: " + r["excluded_peak"]["warning"])   # one of several load cases: said here, and again under the summary if this case governs
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0
 
