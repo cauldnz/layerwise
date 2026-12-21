@@ -51,17 +51,24 @@ pub fn run(path: &str, h: f64, out: &str, shift: f64) {
     layers = segs.iter().map(|s| (s.z * 1000.0).round() as i64).collect::<std::collections::BTreeSet<i64>>().len();   // distinct heights of printed moves: the same for every slicer
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for s in &segs { for p in [s.a, s.b] { for d in 0..2 { lo[d] = lo[d].min(p[d]); hi[d] = hi[d].max(p[d]); } } lo[2] = lo[2].min(s.z - s.lh); hi[2] = hi[2].max(s.z); }
-    for d in 0..2 { lo[d] -= 0.25; hi[d] += 0.25; }                                  // half a line width outside the path centres
+    for d in 0..2 { lo[d] -= 0.25; hi[d] += 0.25; }                                  // half a line width outside the path centres (a wider bead's edge is clamped into the edge cell)
     for d in 0..3 { lo[d] -= shift * h; }                                            // the grid moved a part of a cell, to measure how much the answer owes to where the grid fell
     let n: Vec<usize> = (0..3).map(|d| (((hi[d] - lo[d]) / h - 1e-9).ceil() as usize).max(1)).collect();
     let cells = n[0] * n[1] * n[2]; let mut f = vec![0f32; 5 * cells]; let mut tot = [0f64; 4];
     for s in &segs {
         let (dx, dy) = (s.b[0] - s.a[0], s.b[1] - s.a[1]); let len = (dx * dx + dy * dy).sqrt(); let steps = ((len / (h / 4.0)).ceil() as usize).max(1);
-        let ang = dy.atan2(dx); let (c2, s2) = ((2.0 * ang).cos(), (2.0 * ang).sin()); let v = s.vol / steps as f64; tot[s.kind as usize] += s.vol;
+        let ang = dy.atan2(dx); let (c2, s2) = ((2.0 * ang).cos(), (2.0 * ang).sin()); tot[s.kind as usize] += s.vol;
+        // the bead's own width, from its volume; its plastic is spread across that width as well as along its length, so a
+        // cell gets the share of the bead that lies in it. Put all at the bead's centre line, a cell border moving past a
+        // wall moved whole beads from one cell to the next and changed which cells read as wall (issue 93).
+        let w = (s.vol / (len * s.lh.max(1e-3))).clamp(0.1, 2.0 * h); let across = ((w / (h / 4.0)).ceil() as usize).max(2);
+        let (px, py) = (-dy / len, dx / len); let v = s.vol / (steps * across) as f64;
         let k = ((((s.z - 0.5 * s.lh) - lo[2]) / h) as usize).min(n[2] - 1);
         for q in 0..steps { let t = (q as f64 + 0.5) / steps as f64;
-            let i = (((s.a[0] + t * dx - lo[0]) / h) as usize).min(n[0] - 1); let j = (((s.a[1] + t * dy - lo[1]) / h) as usize).min(n[1] - 1);
-            let c = (i * n[1] + j) * n[2] + k; f[(s.kind as usize - 1) * cells + c] += v as f32; f[3 * cells + c] += (v * c2) as f32; f[4 * cells + c] += (v * s2) as f32; }
+            for r in 0..across { let o = ((r as f64 + 0.5) / across as f64 - 0.5) * w;
+            let x = s.a[0] + t * dx + o * px - lo[0]; let y = s.a[1] + t * dy + o * py - lo[1];
+            let i = ((x.max(0.0) / h) as usize).min(n[0] - 1); let j = ((y.max(0.0) / h) as usize).min(n[1] - 1);
+            let c = (i * n[1] + j) * n[2] + k; f[(s.kind as usize - 1) * cells + c] += v as f32; f[3 * cells + c] += (v * c2) as f32; f[4 * cells + c] += (v * s2) as f32; } }
     }
     let mut o = std::fs::File::create(out).expect("cannot write the grid file"); o.write_all(b"LWG1").unwrap();
     for d in 0..3 { o.write_all(&(n[d] as u32).to_le_bytes()).unwrap(); } for d in 0..3 { o.write_all(&lo[d].to_le_bytes()).unwrap(); } o.write_all(&h.to_le_bytes()).unwrap();

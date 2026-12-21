@@ -825,3 +825,15 @@ def test_inspect_finds_the_slot_and_the_bend():
     b = profile(trimesh.load(os.path.join(ex, "bungee_hook", "bungee_hook.stl")))["bends"][0]
     assert b["axis"] == "z" and b["center"] == pytest.approx([10.1, 60.9], abs=0.1) and b["radius"] == pytest.approx(11.69, abs=0.1) and b["opens"] == "-y"
     box = trimesh.creation.box((20, 10, 5)); assert profile(box)["slots"] == [] and profile(box)["bends"] == []
+
+def test_sliced_cells_blend_by_wall_share():
+    """Issue 93: a sliced cell's stiffness is its wall share of solid plus infill for the rest, and the wall plastic in a
+    part-wall cell is checked at the stress it takes at full stiffness."""
+    s = np.ones((3, 5, 40), bool)
+    def tip(d):
+        M = fea.Model(s, (0, 0, 0), 1.0, 2, sym_y=False, log=lambda *a: None, dense=np.full(s.shape, d)); z = M.X[:, 2]
+        base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]; F = np.zeros(3 * M.nn); F[3 * top] = 1.0 / len(top)
+        u = M.solve(np.concatenate([3 * base + d for d in range(3)]), F); r = M.indices(u); return u[3 * top].mean(), r["fi_in"].max()
+    (u1, f1), (uh, fh), (u0, _) = tip(1.0), tip(0.5), tip(0.0)
+    assert u1 < uh < u0                                                       # stiffness falls with the wall share
+    assert fh == pytest.approx(f1 * uh / u1, rel=0.05)                       # same strain shape: wall stress scales with the strain
