@@ -72,7 +72,7 @@ def main(argv=None):
     if a.cmd == "compare":
         from . import compare as X
         print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
-    from . import case as C, plot, compare as X
+    from . import case as C, plot, view3d, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case)); out = a.out or os.path.join(base, "results"); os.makedirs(out, exist_ok=True)
     if "load_cases" in case: return run_cases(a, case, base, out)
     cache = os.environ.get("LAYERWISE_CACHE") or os.path.join(out, "cache")   # sliced G-code is kept with the results it belongs to
@@ -87,6 +87,7 @@ def main(argv=None):
         head = f"{name}, {r['applied_load_N']:g} N applied"; view = case.get("view")
         if view == "all": [plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}_along_{v}.png"), view=v, scale=scale, title=head) for v in "xyz"]
         plot.maps(r, os.path.join(out, f"map_build_{r['build_axis']}.png"), view=None if view == "all" else view, scale=scale, title=head)
+        view3d.write(r, os.path.join(out, f"view_build_{r['build_axis']}.html"), scale=scale, title=head)                      # the same result in 3D: turn it, zoom, cut it open
         if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
     if a.grid_spread:                                                        # the same case on a second grid: how far each metric moves is the noise floor for compare

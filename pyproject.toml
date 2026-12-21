@@ -22,4 +22,4 @@ layerwise = "layerwise.cli:main"
 packages = ["layerwise"]
 
 [tool.setuptools.package-data]
-layerwise = ["data/*.csv"]
+layerwise = ["data/*.csv", "*.html"]
