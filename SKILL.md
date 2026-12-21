@@ -192,9 +192,10 @@ write the selectors by hand as below. [docs/load-cases.md](docs/load-cases.md) h
   between parts. Gaps thinner than one grid cell are not seen inside one part: the grid fuses them. Between two parts
   placed with their real clearance (a hook on a panel with 0.3 mm a side), give a `reach` of at least one grid cell:
   the run warns when it is smaller, because then only faces already touching are paired.
-- **Slice in the tool**: `"slice": true` runs a slicer for each build axis with the `print` settings and uses its
-  G-code in place of the wall and infill estimate, so the test is of the real print. Prefer it whenever a slicer is
-  there. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill, so walls thinner than a
+- **Slicing (the default)**: when a slicer is found, every run slices the part for each build axis with the `print`
+  settings and uses its G-code in place of the wall and infill estimate, so the test is of the real print.
+  `"slice": false` in the case, or `layerwise run --no-slice`, uses the estimate instead: quicker, and the same on any
+  machine. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill, so walls thinner than a
   cell still count; at the same `h` a sliced run still moves more with the grid than an unsliced one on some parts
   (8 cases at their own grids: first failure spread 6 to 16% across four grid shifts, against 3 to 13% unsliced), so measure it with `--grid-shift` before trusting a small gain.
   It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh

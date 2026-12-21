@@ -166,6 +166,7 @@ def test_gcode_of_a_part_on_its_side_comes_back_in_mesh_coordinates(tmp_path):
     sh = sh[:, :20, :30]; assert s["solid"].shape == (10, 21, 31) and s["solid"][:, :20, :30].all() and s["solid"].sum() == 6000 and s["lo"] == pytest.approx([5, 6.96, 8.96], abs=0.02)
     assert sh[:, 0, :].all() and sh[:, -1, :].all() and sh[:, :, 0].all() and sh[:, :, -1].all() and not sh[:, 1:-1, 1:-1].any()   # walls on the y and z faces, none on the x faces
 
+@pytest.mark.slicer
 def test_slicing_in_the_tool_end_to_end():
     from layerwise import case as C, slicer
     if fea.core_path() is None or slicer.find() is None: pytest.skip("needs the Rust core and a slicer (LAYERWISE_SLICER, or bambu-studio / orca-slicer / prusa-slicer on PATH)")
@@ -185,6 +186,7 @@ def test_the_slicer_is_told_to_leave_the_part_where_it_is(tmp_path, monkeypatch)
     m = trimesh.load(os.path.join(os.path.dirname(p), "part.stl")); assert m.bounds[0] == pytest.approx([108, 123, 0], abs=1e-3) and m.bounds[1] == pytest.approx([148, 133, 6], abs=1e-3)   # centred on a 256 mm bed, sitting on it
     assert json.load(open(os.path.join(os.path.dirname(p), "process.json")))["enable_support"] == "1"
 
+@pytest.mark.slicer
 def test_an_assembly_is_sliced_part_by_part():
     from layerwise import case as C, slicer
     if fea.core_path() is None or slicer.find() is None: pytest.skip("needs the Rust core and a slicer (LAYERWISE_SLICER, or bambu-studio / orca-slicer / prusa-slicer on PATH)")
@@ -837,3 +839,12 @@ def test_sliced_cells_blend_by_wall_share():
     (u1, f1), (uh, fh), (u0, _) = tip(1.0), tip(0.5), tip(0.0)
     assert u1 < uh < u0                                                       # stiffness falls with the wall share
     assert fh == pytest.approx(f1 * uh / u1, rel=0.05)                       # same strain shape: wall stress scales with the strain
+
+
+def test_sliced_is_the_default(monkeypatch):
+    """With no "slice" in the case a run slices when it can, and says how to turn it off when it cannot."""
+    from layerwise import case as C
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); c = json.load(open(os.path.join(here, "case.json")))
+    c.pop("slice", None); c["build_axis"] = "z"; said = []
+    monkeypatch.setenv("LAYERWISE_SLICER", "off"); r = C.run(dict(c, h=3.0), here, log=said.append)[0]
+    assert "gcode" not in r and any('"slice": false' in x for x in said)
