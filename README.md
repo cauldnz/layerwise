@@ -42,7 +42,7 @@ doing nothing.
 ## Using it with an agent
 
 Give your agent [SKILL.md](SKILL.md). It's short on purpose and points to the reference pages in [docs/](docs/) when
-the agent needs more: every case file option is in [case-file.md](docs/case-file.md), every result field in
+the agent needs more: how the simulation works in [how-it-works.md](docs/how-it-works.md), every case file option is in [case-file.md](docs/case-file.md), every result field in
 [results.md](docs/results.md), materials in [materials.md](docs/materials.md), and the named load cases (shelf
 bracket, wall hook, handle, clip and so on) in [load-cases.md](docs/load-cases.md).
 
@@ -67,6 +67,17 @@ The 3D view is a single HTML file with nothing to install. This is one of my bun
 cord pulling down on it:
 
 ![A bungee hook in the 3D view: stress colours, the pull, one hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
+
+## What FEA is, briefly
+
+layerwise is a finite element analysis (FEA) tool. FEA is how engineers work out what an awkward-shaped part does under
+load: cut it into thousands of small blocks whose behaviour is simple, make neighbouring blocks move together, hold it
+where it's held, push where it's pushed, and solve for how every block stretches. The stretch gives the stress in each
+block, and where the stress reaches what the material can take, the part starts to fail.
+
+General FEA tools treat a part as one solid, even material. A print is walls, skins and mostly empty infill, laid down
+in layers that stick to each other far less well than the plastic holds together, and printed parts often break along
+a layer line. layerwise builds that into the model. [docs/how-it-works.md](docs/how-it-works.md) explains it properly.
 
 ## How far to trust it
 
