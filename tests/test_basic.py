@@ -408,6 +408,16 @@ def test_a_mistake_is_one_plain_line_and_exit_code_1(tmp_path, capsys):
     assert cli.main(["inspect", str(tmp_path / "nope.stl")]) == 1 and capsys.readouterr().err.startswith("layerwise: mesh not found")
     assert cli.main(["compare", str(f), str(f)]) == 1 and "mesh not found" in capsys.readouterr().err         # a case that cannot run stops compare too
 
+def test_expand_writes_out_every_load_case(tmp_path, capsys):
+    """Issue #66: with load_cases, expand printed the case back unchanged, and the file each run reads kept its load_case."""
+    from layerwise import cli
+    c = dict(_block(tmp_path), keep=[dict(box=dict(min=[0, 0, 0], max=[5, 30, 20]))], load_cases=[dict(name="pull", load_case=dict(type="tension_link", force=40)), dict(name="stand", load_case=dict(type="foot", floor="y min"), h=3.0)])
+    f = tmp_path / "case.json"; f.write_text(json.dumps(c)); assert cli.main(["expand", str(f)]) == 0; ex = json.loads(capsys.readouterr().out); pull, stand = ex["load_cases"]
+    assert ex["mesh"] == "block.stl" and "supports" not in ex and [q["name"] for q in ex["load_cases"]] == ["pull", "stand"] and not any("load_case" in q for q in ex["load_cases"])
+    assert pull["supports"][0]["name"] == "held end" and pull["loads"][0]["force"] == [40.0, 0.0, 0.0] and "h" not in pull and stand["h"] == 3.0 and stand["buckling"] is True and stand["supports"][0]["name"] == "floor"
+    assert cli.main(["run", str(f), "--dry-run", "--quiet", "--out", str(tmp_path / "o")]) == 0; one = json.load(open(tmp_path / "o" / "pull" / "case.json"))
+    assert one["supports"] == pull["supports"] and one["loads"] == pull["loads"] and "load_case" not in one and one["keep"] == c["keep"]
+
 def test_results_carry_sag_and_the_headline_numbers(tmp_path):
     from layerwise import case as C
     r = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]

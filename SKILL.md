@@ -68,7 +68,8 @@ screw holes. Put this in the case file in place of `supports` and `loads`:
 ```
 
 **Always run `layerwise expand case.json` and read the result**: it prints the case with the supports and loads written
-out, which is exactly what will run. Faces are sides of the bounding box (`"x max"`), directions are signed axes
+out, which is exactly what will run. With `load_cases` it writes out every entry, each with its own supports and
+loads, and the `case.json` a run leaves in each load case's folder holds the same. Faces are sides of the bounding box (`"x max"`), directions are signed axes
 (`"-z"`), distances are mm from the face named. `force` defaults to 100 N. Supports or loads also listed in the case
 are kept and added.
 

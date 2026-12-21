@@ -2,20 +2,27 @@
 A mistake in a case or a mesh is answered with one or two lines on stderr and exit code 1; --debug on any command shows the traceback."""
 import sys, os, json, argparse
 
+def each_case(case, base, absolute=False):
+    """(name, case) for every entry of `load_cases`: the entry over the top level, its load_case written out as supports
+    and loads. absolute: mesh and G-code paths made absolute, for a case file that is saved somewhere else."""
+    from . import case as C, library
+    for i, lc in enumerate(case["load_cases"]):
+        nm = str(lc.get("name", f"case {i + 1}")); sub = {k: v for k, v in case.items() if k != "load_cases"}; sub.update({k: v for k, v in lc.items() if k != "name"})
+        if "load_case" in lc: sub.pop("supports", None) if "supports" not in lc else None; sub.pop("loads", None) if "loads" not in lc else None
+        sub = C.tidy(library.expand(C.tidy(sub, base), base), base)
+        for q in ([sub] + sub.get("parts", [])) if absolute else []:
+            if "mesh" in q: q["mesh"] = os.path.abspath(os.path.join(base, q["mesh"]))
+        if absolute and "gcode" in sub: sub["gcode"] = os.path.abspath(os.path.join(base, sub["gcode"]))
+        yield nm, sub
+
 def run_cases(a, case, base, out):
     """Several load cases on one part (`"load_cases": [...]`): each is run as its own case into out/<name>/, then the
     results are put together per build orientation. The load factor of a case is its first-failure load over the load it
     was given; the case with the lowest governs, and the headline numbers are its. The add and remove advice is the
     envelope: add where any case wants it, remove only where every case can spare it."""
-    from . import case as C
     subs = []
-    for i, lc in enumerate(case["load_cases"]):
-        nm = str(lc.get("name", f"case {i + 1}")); sub = {k: v for k, v in case.items() if k != "load_cases"}; sub.update({k: v for k, v in lc.items() if k != "name"})
-        if "load_case" in lc: sub.pop("supports", None) if "supports" not in lc else None; sub.pop("loads", None) if "loads" not in lc else None
-        for q in [sub] + sub.get("parts", []):
-            if "mesh" in q: q["mesh"] = os.path.abspath(os.path.join(base, q["mesh"]))
-        if "gcode" in sub: sub["gcode"] = os.path.abspath(os.path.join(base, sub["gcode"]))
-        C.check_keys(sub); d = os.path.join(out, nm.replace("/", "_").replace(" ", "_")); os.makedirs(d, exist_ok=True); f = os.path.join(d, "case.json"); json.dump(sub, open(f, "w"), indent=1); subs.append((nm, d, f))
+    for nm, sub in each_case(case, base, absolute=True):                     # the file each run reads holds the supports and loads as expanded
+        d = os.path.join(out, nm.replace("/", "_").replace(" ", "_")); os.makedirs(d, exist_ok=True); f = os.path.join(d, "case.json"); json.dump(sub, open(f, "w"), indent=1); subs.append((nm, d, f))
     for nm, d, f in subs:
         if not a.quiet: print(f"--- load case: {nm}")
         call(["run", f, "--out", d, "--no-summary"] + (["--quiet"] if a.quiet else []) + (["--dry-run"] if a.dry_run else []) + (["--grid-shift"] if a.grid_shift else []) + (["--grid-spread", str(a.grid_spread)] if a.grid_spread else []))
@@ -75,9 +82,15 @@ def call(argv=None):
             from . import mytechfun_import; mytechfun_import.main(a.arg); print("materials table written to", mytechfun_import.OUT)
         return 0
     if a.cmd == "expand":                                                    # a load_case written out as the supports and loads it stands for
-        from . import library
-        ex = library.expand(json.load(open(a.case)), os.path.dirname(os.path.abspath(a.case)))
-        print("{\n" + ",\n".join(f' {json.dumps(k)}: ' + ("[\n  " + ",\n  ".join(json.dumps(x) for x in v) + "\n ]" if k in ("supports", "loads", "parts") else json.dumps(v)) for k, v in ex.items()) + "\n}"); return 0
+        from . import case as C, library
+        case = json.load(open(a.case)); base = os.path.dirname(os.path.abspath(a.case))
+        if "load_cases" in case:                                             # every entry as it will run; top-level supports and loads appear in the entries that use them
+            top = {k: v for k, v in case.items() if k not in ("load_cases", "supports", "loads", "load_case")}
+            top["load_cases"] = [dict(name=nm, **{k: v for k, v in sub.items() if k in ("supports", "loads") or top.get(k) != v}) for nm, sub in each_case(case, base)]
+        else: top = C.tidy(library.expand(C.tidy(case, base), base), base)
+        rows = lambda v, pad: "[\n" + ",\n".join(pad + " " + json.dumps(x) for x in v) + "\n" + pad + "]"
+        show = lambda d, pad: "{\n" + ",\n".join(f"{pad} {json.dumps(k)}: " + (rows(v, pad + " ") if k in ("supports", "loads", "parts") else "[\n" + ",\n".join(pad + "  " + show(x, pad + "  ") for x in v) + "\n" + pad + " ]" if k == "load_cases" else json.dumps(v)) for k, v in d.items()) + "\n" + pad + "}"
+        print(show(top, "")); return 0
     if a.cmd == "compare":
         from . import compare as X
         print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a), X.results(a.b))); return 0
