@@ -40,11 +40,13 @@ class Part:
         """Box over the whole part, narrowed on the axes given: box(x=(10, 20))."""
         lo, hi = self.lo - 1.0, self.hi + 1.0
         for k, (a, b) in lim.items(): lo[AX[k]], hi[AX[k]] = min(a, b), max(a, b)
-        return {"box": {"min": lo.round(2).tolist(), "max": hi.round(2).tolist()}}
+        return {"box": {"min": (np.floor(lo * 100 - 1e-6) / 100).tolist(), "max": (np.ceil(hi * 100 + 1e-6) / 100).tolist()}}   # rounded outwards, so a face that sits at -0.005 stays inside
 
     def band(self, a, side, d0, d1):
         """The slice of the part between d0 and d1 mm in from a face."""
-        s = -1.0 if side == "max" else 1.0; o = self.hi[a] if side == "max" else self.lo[a]; return self.box(**{"xyz"[a]: (o + s * d0, o + s * d1)})
+        s = -1.0 if side == "max" else 1.0; o = self.hi[a] if side == "max" else self.lo[a]
+        d0, d1 = min(d0, d1), max(d0, d1); d0 = -1.0 if d0 <= 0 else d0       # a band that starts at the face starts outside it, as box does on the other axes (issue 77)
+        return self.box(**{"xyz"[a]: (o + s * d0, o + s * d1)})
 
     def longest(self, skip=()): return max((i for i in range(3) if i not in skip), key=lambda i: self.size[i])
 
