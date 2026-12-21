@@ -7,6 +7,8 @@ it, instead of drawing something that looks strong and calling it done. It works
 It's for comparing things: this design against the last one, on its side against standing up, with the fillet or
 without. Don't read the numbers as load ratings.
 
+![The L-bracket standing on one leg, coloured by how hard each part is working. Red is near failure: the layers in the upright leg being pulled apart.](docs/images/l_bracket_3d.png)
+
 ## Try it
 
 ```
@@ -30,6 +32,13 @@ installed and build the Rust core (`cd core && cargo build --release`), each run
 the slicer actually made, which gives 108, 214 and 97 N for this bracket. The core is also several times faster, and
 you need it for assemblies.
 
+Each run draws a map per orientation. Here's the bracket standing up: the left panel is stress along the layers, the
+right is stress between them, and the red down the back of the upright leg is where it lets go. The numbered rings are
+the hot spots, the diamond is the weakest small place, and the boxes say where plastic would help and where it's
+doing nothing.
+
+![Stress map of the L-bracket printed standing up, along the layers and between them.](docs/images/l_bracket_map.png)
+
 ## Using it with an agent
 
 Give your agent [SKILL.md](SKILL.md). It's short on purpose and points to the reference pages in [docs/](docs/) when
@@ -41,6 +50,11 @@ The loop it teaches is simple. Look at the mesh with `layerwise inspect`, write 
 loaded, check where the supports and loads landed with `--dry-run`, run it, look at where it's working hardest, change
 one thing, and run `layerwise compare` to see whether the change actually helped or was just grid noise.
 
+The `--dry-run` picture is the one that saves the most grief. It shows every support and load where it actually
+landed, before anything is solved, so a load sitting on the wrong face is obvious:
+
+![Where the screw, the wall and the load landed on the L-bracket, from three sides and at an angle.](docs/images/l_bracket_setup.png)
+
 ## What's in it
 
 The model knows which plastic is wall, skin and infill, and that the joint between layers is weaker than the plastic
@@ -48,6 +62,11 @@ itself (for PETG, roughly half the tensile strength and four fifths of the shear
 pull, thin struts can buckle, and several parts can bear on each other. Each run writes stress maps and a 3D view you
 can open in a browser, turn around and cut open, plus a rough map of where extra plastic would do the most good and
 where it's doing nothing.
+
+The 3D view is a single HTML file with nothing to install. This is one of my bungee hooks, printed with x up and the
+cord pulling down on it:
+
+![A bungee hook in the 3D view: stress colours, the pull, one hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
 
 ## How far to trust it
 
