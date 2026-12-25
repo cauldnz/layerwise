@@ -87,10 +87,23 @@ cut open. Here's a bungee hook:
 
 ## With an agent
 
-Hand your agent [SKILL.md](SKILL.md). It's short and points into [docs/](docs/) for the rest. The loop is:
-look at the mesh with `layerwise inspect`, write a case saying how the part is held and loaded, check it
-with `--dry-run`, run it, change one thing, run `layerwise compare`. Look at the picture before solving.
-It's easy to put the load on the underside of a shelf by accident.
+layerwise is made to be driven by a coding agent. Paste this in, with the part and how it's used swapped
+for the real ones:
+
+```
+Clone https://github.com/cauldnz/layerwise, read its SKILL.md and install it.
+
+Then test hook.stl. It screws to a wall through its two holes and holds a 2 kg bag near the tip.
+It will be printed in PETG with 3 walls and 15% infill.
+
+Show me the picture of where you put the screws and the load before you solve anything.
+Then tell me which way up to print it, where it breaks first, and one change that would make it stronger.
+```
+
+No part to hand? Ask it to run the L-bracket example and explain the result.
+
+The setup picture is the step worth insisting on. It's easy to put the load on the underside of a shelf
+by accident.
 
 ![Where the screw, the wall and the load landed on the L-bracket.](docs/images/l_bracket_setup.png)
 
