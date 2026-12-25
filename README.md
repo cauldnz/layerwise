@@ -102,6 +102,21 @@ Most of the ones inside represent infill. Each cube has a print direction, so th
 the layers are likely to pull apart. The supplied PETG data puts the tensile strength across layers at
 roughly half the strength along them. [How it works](docs/how-it-works.md) explains the assumptions.
 
+## How it differs from other stress checks
+
+Most stress checks, in CAD packages and in AI design tools such as Claude's 3D Builds, work from the designed
+shape and know little or nothing about how it will be printed. A printed part is not its CAD shape. It is a
+shell of walls and skins round sparse infill, laid down in layers that bond less well than the plastic itself.
+
+layerwise works from the print. With a slicer installed it slices the part and reads the G-code, so each cell
+holds the wall and skin plastic the printer would put there, and the layers run the way they would be printed.
+Change the wall count, add a slicer modifier or turn the part over, and the model changes with it. Sparse
+infill is the exception: it is a softer region, not modelled strand by strand.
+
+Run on the same two PETG parts, 3D Builds and layerwise put the weak spot in the same place, within a few
+millimetres. They differed on the load by two to four times, 3D Builds being the more cautious. Only layerwise
+could say what turning a part over would do: a ring went from 354 N on edge to 666 N lying flat.
+
 ## How much to believe it
 
 layerwise is for choosing between designs: which way up, with a brace or without, three walls or six. It says
