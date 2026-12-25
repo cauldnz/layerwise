@@ -28,6 +28,8 @@
 - `scaling_warning` flags contact pairs with an initial gap. Solve at each load of interest.
   A gap can close and change the stiffness, invalidating extrapolated loads and reactions.
   `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
+- `heat_warning`: only when the case gives `service_temp_C` and it is within 10 C of the material's heat limit, above
+  it, or there is no limit to check it against.
 - `strength.median.first_failure_N` is an estimate based on the checked cells. The solver takes
   the 99.8th percentile of positive failure indices separately for in-layer and between-layer failure.
   It divides the applied load by the larger percentile. `worst_element_N` uses the highest individual

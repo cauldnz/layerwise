@@ -1021,3 +1021,33 @@ def test_pictures_are_drawn_with_the_load_pointing_down():
     assert plot._turned([dict(kind="force", force_N=[0, 5, 0]), dict(kind="force", force_N=[0, 0, 100])], 0)       # the largest load decides
     fig, ax = plot.plt.subplots(); plot._fit(ax, [0, 10, 0, 5], True); assert ax.get_xlim() == (10, 0) and ax.get_ylim() == (5, 0)
     plot._fit(ax, [0, 12, 0, 6]); assert ax.get_xlim() == (12, 0); plot.plt.close(fig)                               # a later fit keeps the turn
+
+def test_service_temperature_warns_near_the_heat_limit(tmp_path):
+    """Issue 116: a service temperature is held against the family's heat limit, or the datasheet's when none was measured. Nothing else in the result moves."""
+    from layerwise import case as C, cli
+    petg, pla = materials.material("PETG"), materials._datasheet("PLA", "median", None); W = materials.heat_warning
+    assert petg["heat_limit_C"] == 66.0 and W(petg, 56 - 0.1) is None and "within 10 C" in W(petg, 56) and "at or above" in W(petg, 66)
+    assert pla["heat_limit_C"] is None and materials.heat_limit(pla)[0] == 54.0 and "datasheet" in W(pla, 60) and W(pla, 20) is None
+    assert "not checked" in W(dict(nu=0.38), 20) and "not checked" in W(materials._datasheet("PC", "median", None), 20)
+    run = lambda **k: C.run(_box_case(tmp_path, **k), str(tmp_path), log=lambda *a: None)[0]; a, b, c = run(), run(service_temp_C=20), run(service_temp_C=60)
+    assert "service_temp_C" not in a and b["service_temp_C"] == 20 and "heat_warning" not in b and "PETG" in c["heat_warning"] and c["first_failure_N"] == a["first_failure_N"] and c["sag_mm"] == a["sag_mm"]
+    assert c["heat_warning"] in cli.tail(c) and "WARNING" not in cli.tail(b)
+    with pytest.raises(ValueError, match="service_temp_C"): run(service_temp_C="hot")
+
+def test_service_temperature_of_any_load_case_reaches_the_summary(tmp_path, capsys):
+    """Issue 116: the hot load case need not be the one that governs."""
+    from layerwise import cli
+    where = dict(plane=dict(axis="x", at="max")); c = _box_case(tmp_path); c.pop("loads")
+    c["load_cases"] = [dict(name="hot", service_temp_C=70, loads=[dict(force=[0, 0, -5], where=where)]), dict(name="heavy", service_temp_C=20, loads=[dict(force=[0, 0, -50], where=where)])]
+    json.dump(c, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--quiet", "--no-slice"]) == 0
+    r = json.load(open(tmp_path / "results" / "results.json"))[0]; out = capsys.readouterr().out
+    assert r["governing_load_case"] == "heavy" and "at or above the heat limit" in r["heat_warning"] and r["heat_warning"] in out
+
+@needs_core
+def test_solid_bending_bar_against_the_beam_formula(tmp_path):
+    """Issue 116: MyTechFun's 80 x 10 x 4 mm bar on a 64 mm span (validation/mytechfun_check.py). The sag gives the card's modulus back, less
+    the little that shear takes, and first failure is the load that puts Xt at the outer fibre, read high because stress is taken at cell centres."""
+    import importlib.util
+    s = importlib.util.spec_from_file_location("mytechfun_check", os.path.join(os.path.dirname(__file__), "..", "validation", "mytechfun_check.py")); v = importlib.util.module_from_spec(s); s.loader.exec_module(v)
+    r = v.bar(0.5, 64, 100.0, str(tmp_path)); m = materials.material("PETG"); hand = 2 * m["Xt"] * 10 * 16 / (3 * 64)
+    assert 100.0 * 64 ** 3 / (4 * 10 * 64 * r["sag_mm"]) == pytest.approx(m["Ep"], rel=0.02) and r["governs"] == "in-layer" and hand < r["first_failure_N"] < 1.25 * hand

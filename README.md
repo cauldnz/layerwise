@@ -150,7 +150,8 @@ shelf bracket from 945 N to 477 N ([validation notes](validation/)), and sliding
 cell moves a hook's failure load by 11 to 17%. `--grid-shift` measures that spread for a part. A gain smaller
 than it isn't a gain.
 
-No printed part has been broken against a prediction yet; a test rig is on the way. Impact, fatigue, heat and
+No printed part has been broken against a prediction yet; a test rig is on the way. One test bar has been compared:
+MyTechFun's solid PETG bending bar carried 1.4 times the [predicted load](validation/). Impact, fatigue, heat and
 creep aren't modelled, and a screw pulling through is only caught when the screw is its own part, as in the
 [screw plate](examples/screw_plate/). The numbers are not load ratings.
 

@@ -15,7 +15,7 @@ AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "modifiers", "name", "notes"},
+                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "modifiers", "service_temp_C", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k", "exclude"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "modifier": MOD.KEYS, "modifier print": MOD.PRINT, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
@@ -60,6 +60,7 @@ def tidy(case, base="."):
     if "build_axis" in case: case["build_axis"] = W(case["build_axis"], ("x", "y", "z", "all", "as_sliced"), "build_axis")
     if "view" in case: case["view"] = W(case["view"], ("x", "y", "z", "all"), "view")
     if "h" in case and not (isinstance(case["h"], (int, float)) and not isinstance(case["h"], bool) and case["h"] > 0): raise ValueError(f"h: got {json.dumps(case['h'])}, takes a grid size in mm above zero")
+    if "service_temp_C" in case and (not isinstance(case["service_temp_C"], (int, float)) or isinstance(case["service_temp_C"], bool)): raise ValueError(f"service_temp_C: got {json.dumps(case['service_temp_C'])}, takes a temperature in degrees C")
     for i, q in enumerate(case.get("parts", [])):
         if "build_axis" in q: q["build_axis"] = W(q["build_axis"], "axis", f"part {i + 1}, build_axis")
     for q in [case] + case.get("parts", []):
@@ -362,6 +363,9 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         lab = np.zeros(M.solid.shape, int); lab[M.eijk] = M.ebody + 1; bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
         if res_mods: res["modifiers"] = res_mods
+        if "service_temp_C" in case:                                         # a warning only: every strength and stiffness in the run is a room-temperature figure
+            res["service_temp_C"] = float(case["service_temp_C"]); hot = [materials.heat_warning(q["mat"], res["service_temp_C"], names[i] if own else "the part") for i, q in enumerate(M.parts) if i not in fixt and not q["mat"].get("isotropic")]
+            if any(hot): res["heat_warning"] = " ".join(dict.fromkeys(filter(None, hot)))
         res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"
         if psl:                                                              # an assembly: the printed parts' supports and print times added up
             got = [(s["gcode"], q["mat"]["rho"] or 0.00124) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]

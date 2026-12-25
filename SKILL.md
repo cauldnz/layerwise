@@ -88,7 +88,9 @@ for model assumptions. For several loads inspect each subfolder, including the g
 
 `first_failure_N` is a 99.8th-percentile screening result, not the load at the literal first failed cell.
 It comes from linear Hex8 analysis and is sensitive to grid origin, thin members, sharp corners and the
-contact patch. The model hasn't been validated against breaking prints. It omits fatigue, creep, impact,
-heat and print defects. A fixed patch at a screw hole skips the plastic round it, so pull-through is only
+contact patch. No printed part has been broken against a prediction. The one test
+bar compared so far, solid PETG in bending, carried 1.4 times the predicted load (`validation/`): one shape, not a
+margin to rely on. The model omits fatigue, creep, impact, heat and print defects; `"service_temp_C"` in a case only
+warns near the material's heat limit. A fixed patch at a screw hole skips the plastic round it, so pull-through is only
 checked when the screw is its own part in contact with the plate (`examples/screw_plate`). Never give a
 safe load rating. Recommend physical testing where failure could hurt someone.

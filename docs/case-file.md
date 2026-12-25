@@ -69,6 +69,11 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   area (a hook over an edge, a part resting on something), the weak place may be inside the skipped zone: the run
   warns when the peak is above 1.2 and beside a push-only support, and modelling the other body as a fixture part with contact gives a second estimate.
 - `"buckling": true` adds the load at which a thin member bows out.
+- `"service_temp_C": 45` is the temperature the part works at. The run warns when that is above the material's heat
+  limit or within 10 C under it (`heat_warning` in the results). The limit is `heat_limit_C` where the family has measured
+  figures (PETG as shipped: 66 C), else the datasheet's heat deflection temperature at 1.8 MPa. With neither, as for
+  PC as shipped or a material given only by the case's own figures, the run says it was not checked. The 10 C is a rule of thumb.
+  The key changes no other number: strength and sag stay room-temperature figures.
 - **Several load cases on one part**: `"load_cases": [{"name": "down", "loads": [...]}, {"name": "tug", "loads": [...]}]`.
   Each entry may set `supports`, `loads` or a `load_case`, and anything it leaves out comes from the case. Each is
   run into its own folder under the results, with its own `setup.png` and maps, each headed with the case file and the load case's name. The top `results.json` then gives,

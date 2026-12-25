@@ -225,7 +225,50 @@ Not yet checked against CalculiX: a gap closing within one part (tested only aga
 tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
-The failure predictions have not been checked against physical break tests.
+The failure predictions have not been checked against a break test of a printed part. The next section compares them
+with test bars.
+
+## MyTechFun's bending bar and shear pin (26 December 2026)
+
+`mytechfun_check.py` runs MyTechFun's PETG bending bar as a case and holds the result against his measured medians
+(mytechfun.com; family medians and quartiles only). His pieces are solid, so no wall or infill estimate is involved.
+
+**What is independent.** The layer strengths in the PETG card are his upright / flat ratios, so his tensile and
+layer-adhesion bars would test nothing. His bending strength and stiffness feed nothing for PETG: in-layer strength
+(48 MPa) and modulus (1790 MPa) are Bambu's datasheet figures. His own tensile median is 48.8 MPa (n = 37), so the
+source of the strength does not affect the comparison.
+
+**What is known of the test.** The bar is 80 x 10 x 4 mm (mytechfun.com/pla/). The page gives no span. The workbook
+does, by its own arithmetic: bending strength over maximum load is 0.600 on all 50 filaments that have both, which is a
+64 mm span on this bar, and flexural modulus times deflection is the constant of a 50 mm span with 1.25 kg on 236 of
+243. Assumed: the bar is printed flat, and the supports and loading nose are lines.
+
+| Solid bar, z up, PETG | First failure, 64 mm span, N | Governs | Modulus from the sag, 64 / 50 mm span, MPa |
+|---|---|---|---|
+| layerwise, 1 mm grid | 113 | in-layer | 1821 / 1803 |
+| layerwise, 0.5 mm grid | 94.1 | in-layer | 1778 / 1759 |
+| layerwise, 0.33 mm grid | 89.5 | in-layer | 1769 / 1750 |
+| Beam formula with the card's 48 MPa and 1790 MPa | 80 | | 1790 |
+| Measured: median (middle half, filaments) | 135.6 (134.7 to 138.1, n = 5), maximum load | | 2086 (2064 to 2110, n = 5) / 1535 (1377 to 1641, n = 31) |
+
+**Strength.** The bar carried 1.44 times the 0.5 mm prediction and 1.7 times the beam formula. The two are different events:
+the prediction is the load at which the outer fibre reaches the tensile strength, the measurement is the highest load
+the bar took. A ductile bar goes on taking load as it yields inwards, and yielding right through a rectangular section
+accounts for 1.5 of the 1.7; the rest is not explained here. First failure in bending is therefore low for solid PETG. The grid works the other way: stress is
+read at cell centres, so with four cells through the thickness the answer is 41% above the formula, with eight 18%,
+with twelve 12%.
+
+**Stiffness.** His two tests disagree with each other: on the same five filaments the 64 mm test gives a modulus 1.29 times
+the hand-loaded one. The datasheet's 1790 MPa lies between them, 14% under one and 17% over the other. Sag stays on
+the datasheet modulus.
+
+**Shear pin, by hand.** A 5 mm pin in double shear, 39.27 mm2. No case is run: the load goes in at sharp edges, where a
+voxel model gives a peak set by the grid. The layer-plane shear strength in the card (22.6 MPa) gives 886 N for the upright
+pin against 899 N measured (670 to 999, n = 22). Only the level is a test here, since the upright / flat ratio is
+his; it rests on taking in-layer shear strength as tensile / sqrt(3), which gives 1088 N for the flat pin against
+1163 N (1103 to 1259, n = 37). The in-layer check does not use that figure. It holds the largest principal tension
+against the tensile strength, so shear acting only within the layer would pass up to 48 MPa, 1.6 times the flat pin's
+measured 29.6 MPa.
 
 ## Guard rails (20 December 2026)
 
