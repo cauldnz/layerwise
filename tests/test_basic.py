@@ -1011,3 +1011,13 @@ def test_compare_writes_the_two_runs_side_by_side(tmp_path, capsys):
     (tmp_path / "a" / "out" / "view_build_z.html").unlink()
     assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side2")]) == 0
     assert "No side-by-side view, build z" in capsys.readouterr().out and not (tmp_path / "side2").exists()
+
+def test_pictures_are_drawn_with_the_load_pointing_down():
+    """Issue 113: a part whose load points along a plus axis was drawn upside down. The flat view is turned half a turn
+    (both axes reversed, so it is still the view from the side named) and its title says so."""
+    from layerwise import plot
+    up = [dict(kind="force", force_N=[0, 100, 0])]; down = [dict(kind="force", force_N=[0, -100, 0])]
+    assert plot._turned(up, 2) and not plot._turned(down, 2) and not plot._turned(up, 0) and not plot._turned(up, 1) and not plot._turned([], 2)
+    assert plot._turned([dict(kind="force", force_N=[0, 5, 0]), dict(kind="force", force_N=[0, 0, 100])], 0)       # the largest load decides
+    fig, ax = plot.plt.subplots(); plot._fit(ax, [0, 10, 0, 5], True); assert ax.get_xlim() == (10, 0) and ax.get_ylim() == (5, 0)
+    plot._fit(ax, [0, 12, 0, 6]); assert ax.get_xlim() == (12, 0); plot.plt.close(fig)                               # a later fit keeps the turn

@@ -62,6 +62,23 @@ def _limits(ext, arrows):
     P = np.array([[ext[0], ext[2]], [ext[1], ext[3]]] + [q["head"] - q["L"] * q["dir"] for q in arrows if q["dir"] is not None]); m = max(2.0, 0.05 * float(np.ptp(P, 0).max()))
     return [P[:, 0].min() - m, P[:, 0].max() + m, P[:, 1].min() - m, P[:, 1].max() + m]
 
+def _down(groups):
+    """The way the largest load points, as (axis, sign), or None with no load: the pictures are drawn with it pointing down the page."""
+    loads = [np.asarray(q["force_N"], float) for q in groups if q["kind"] == "force" and np.any(q["force_N"])]
+    if not loads: return None
+    v = max(loads, key=np.linalg.norm); a = int(np.argmax(np.abs(v))); return a, float(np.sign(v[a]))
+
+def _turned(groups, a):
+    """Is the flat view along axis a drawn half a turn round? Yes when the largest load would otherwise point up the page (issue 113)."""
+    d = _down(groups); return d is not None and d[0] == [i for i in range(3) if i != a][1] and d[1] > 0
+
+def _fit(ax, lim, turn=None):
+    """Set a panel's limits. A turned panel has both axes reversed, which is the same view from the same side, half a turn round."""
+    if turn is not None: ax._turn = turn
+    t = getattr(ax, "_turn", False); ax.set_xlim(*(lim[:2][::-1] if t else lim[:2])); ax.set_ylim(*(lim[2:][::-1] if t else lim[2:]))
+
+TURNED = ", turned so the load points down"
+
 def _scale(ax):
     """Points per mm in a panel. Only right once the figure has been laid out (fig.draw_without_rendering())."""
     (x0, _), (x1, _) = ax.transData.transform([(0, 0), (1, 0)]); return abs(x1 - x0) * 72 / ax.figure.dpi
@@ -116,6 +133,7 @@ def draw_groups(ax, groups, a, bounds, h, s, arrows, outline=None):
         else: ax.plot(*q["head"], "o", mfc="white", mec=c, ms=11, mew=1.8, zorder=8); ax.plot(*q["head"], "." if q["towards"] else "x", color=c, ms=6, mew=1.8, zorder=9)   # along the view: towards you is a dot in a circle, away is a cross in a circle
         if not q["label"]: continue
         x, y, ha, va = q["text"]
+        if getattr(ax, "_turn", False): ha = {"left": "right", "right": "left"}.get(ha, ha); va = {"top": "bottom", "bottom": "top"}.get(va, va)   # the label still stands clear of the part on a turned panel
         if q["leader"]: ax.plot([q["tail"][0], x], [q["tail"][1], y], "-", color=c, lw=0.9, zorder=7, path_effects=HALO)
         ax.text(x, y, q["label"], ha=ha, va=va, fontsize=8, color=c, weight="bold", zorder=12, bbox=BOX)
 
@@ -143,7 +161,7 @@ def setup(S, path, title=""):
     wide = [max(w, 0.4 * max(wide)) for w in wide]; tall = [max(t, 0.4 * max(tall)) for t in tall]; rows = len(groups) if len(groups) < 4 else (len(groups) + 1) // 2
     fig = plt.figure(figsize=(12.5, float(np.clip(10.5 * sum(tall) / sum(wide), 5.5, 10.0)) + 1.3 + 0.2 * rows), layout="constrained"); gs = fig.add_gridspec(2, 2, width_ratios=wide, height_ratios=tall)
     for a, cell in ((2, gs[0, 0]), (1, gs[1, 0]), (0, gs[1, 1])):
-        ax = V[a]["ax"] = fig.add_subplot(cell); _silhouette(ax, solid, a, h); ax.set_title(f"looking along {'xyz'[a]}, from the +{'xyz'[a]} side", fontsize=9); ax.set_xlim(*V[a]["lim"][:2]); ax.set_ylim(*V[a]["lim"][2:])
+        ax = V[a]["ax"] = fig.add_subplot(cell); _silhouette(ax, solid, a, h); ax.set_title(f"looking along {'xyz'[a]}, from the +{'xyz'[a]} side" + (TURNED if _turned(groups, a) else ""), fontsize=9); _fit(ax, V[a]["lim"], _turned(groups, a))
     ax = fig.add_subplot(gs[0, 1], projection="3d"); P = solid[::max(1, len(solid) // 6000)]; ax.scatter(P[:, 0], P[:, 1], P[:, 2], s=4, color="#8c8c8c", alpha=0.55, linewidths=0, depthshade=False)
     span = float(max(np.asarray(bounds[1]) - np.asarray(bounds[0]))); box = np.array(bounds, float)
     for q, c in zip(groups, cols):
@@ -153,12 +171,14 @@ def setup(S, path, title=""):
             v = v / np.linalg.norm(v); L = 0.2 * span; t = q["_at"].mean(0) - L * v; ax.quiver(*t, *(L * v), color=c, lw=2.2, arrow_length_ratio=0.25); box = np.array([np.minimum(box[0], t), np.maximum(box[1], t)])
             if label: ax.text(*t, label, color=c, fontsize=8, weight="bold")
     for d, f in enumerate((ax.set_xlim, ax.set_ylim, ax.set_zlim)): f(box[0][d], box[1][d])
-    ax.set_box_aspect(box[1] - box[0], zoom=1.1); ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_zlabel("z"); ax.view_init(22, -55); ax.set_title("from an angle", fontsize=9)   # each axis as long as the part is, so a thin part is not lost in a cube
+    dn = _down(groups) or (2, -1.0); ax.view_init(22, -55, vertical_axis="xyz"[dn[0]])            # before the box aspect, which is set for the axis that is up
+    if dn[1] > 0: (ax.invert_xaxis, ax.invert_yaxis, ax.invert_zaxis)[dn[0]]()
+    ax.set_box_aspect(box[1] - box[0], zoom=1.1); ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_zlabel("z"); ax.set_title("from an angle" + (", the load pointing down" if dn != (2, -1.0) else ""), fontsize=9)   # each axis as long as the part is, so a thin part is not lost in a cube
     fig.legend(handles=_legend(groups), loc="outside lower center", ncol=1 if len(groups) < 4 else 2, fontsize=8.5, frameon=False, title_fontsize=8,
                title="filled mark = near side, hollow = far side; an outline round another mark = both groups hold those nodes.\nForce arrow: head at the centre of the patch the force is spread over.  Push-only arrow: the way the support pushes the part.")
     fig.suptitle(title or "supports and loads as placed (before solving)", fontsize=11)
     fig.draw_without_rendering()                                            # the labels need the scale and the scale needs the room the labels take: lay out, place, lay out again
-    for v in V.values(): v["lim"] = _place(v["arrows"], v["ext"], v["lim"], _scale(v["ax"])); v["ax"].set_xlim(*v["lim"][:2]); v["ax"].set_ylim(*v["lim"][2:])
+    for v in V.values(): v["lim"] = _place(v["arrows"], v["ext"], v["lim"], _scale(v["ax"])); _fit(v["ax"], v["lim"])
     fig.draw_without_rendering()
     for a, v in V.items(): draw_groups(v["ax"], groups, a, bounds, h, _scale(v["ax"]), v["arrows"])
     fig.savefig(path, dpi=110); plt.close(fig)
@@ -190,6 +210,7 @@ def _rings(ax, spots, weak, s):
         if not same: ax.plot(*p, "o", ms=2 * RING, mec="black", mew=3.2, zorder=14, **two); ax.plot(*p, "o", ms=2 * RING, mec="white", mew=1.6, zorder=14, **two)
         others = [q for _, q in at if q is not p] + ([weak] if weak is not None and not same else []); far = lambda d: min([np.linalg.norm(p + np.array(d) * (RING + 7) / s - q) for q in others] or [np.inf])
         d = max(((1, 1), (-1, 1), (1, -1), (-1, -1)), key=far)               # the number goes on the corner furthest from the other rings
+        if getattr(ax, "_turn", False): d = (-d[0], -d[1])                    # offsets are on the page, and the page is turned
         ax.annotate(",".join(str(n) for n in ns), xy=p, xytext=((RING + 1) * d[0], (RING + 1) * d[1]), textcoords="offset points", ha="left" if d[0] > 0 else "right", va="bottom" if d[1] > 0 else "top",
                     fontsize=7.5, weight="bold", color="black", zorder=15, bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="black", lw=0.5))
 
@@ -210,13 +231,13 @@ def maps(res, path, view=None, scale=1.0, title=""):
     fig, axs = plt.subplots(2 if stack else 1, 1 if stack else 2, figsize=(11, tall + 1.1 + 0.2 * rows), layout="constrained")
     for ax, key, name in zip(axs, ("fi_in", "fi_il"), ("along layers", "between layers")):
         img = np.full((i.max() + 1, k.max() + 1), np.nan); np.fmax.at(img, (i, k), np.where(f["ok"], f[key], 0) * scale)
-        im = ax.imshow(img.T, origin="lower", cmap="turbo", vmin=0, vmax=1, extent=ext, zorder=1); ax.set_title(name, fontsize=10); ax.set_xlabel("xyz"[o[0]] + " (mm)"); ax.set_ylabel("xyz"[o[1]] + " (mm)"); ax.set_xlim(*lim[:2]); ax.set_ylim(*lim[2:])
+        im = ax.imshow(img.T, origin="lower", cmap="turbo", vmin=0, vmax=1, extent=ext, zorder=1); ax.set_title(name, fontsize=10); ax.set_xlabel("xyz"[o[0]] + " (mm)"); ax.set_ylabel("xyz"[o[1]] + " (mm)"); _fit(ax, lim, _turned(groups, a))
     if lines: fig.legend(handles=lines, loc="outside lower center", ncol=1 if len(lines) < 4 else 2, fontsize=8, frameon=False, title_fontsize=8,
                          title="filled mark = near side, hollow = far side" + ("; a numbered ring is on the panel for the way that spot fails" if hot else ""))
-    fig.suptitle((title + ", " if title else "") + f"build {res['build_axis']}, looking along {view} from +{view}", fontsize=10)
+    fig.suptitle((title + ", " if title else "") + f"build {res['build_axis']}, looking along {view} from +{view}" + (TURNED if _turned(groups, a) else ""), fontsize=10)
     fig.colorbar(im, ax=list(axs), fraction=0.03, pad=0.02, shrink=0.9).set_label("stress over strength at the first-failure load (1 = first failure)", fontsize=8)
     fig.draw_without_rendering(); s = _scale(axs[0])                         # lay out, give the labels their room, lay out again: see setup
-    if S: lim = _place(arrows, ext, lim, s, avoid); [(ax.set_xlim(*lim[:2]), ax.set_ylim(*lim[2:])) for ax in axs]; fig.draw_without_rendering(); s = _scale(axs[0])
+    if S: lim = _place(arrows, ext, lim, s, avoid); [_fit(ax, lim) for ax in axs]; fig.draw_without_rendering(); s = _scale(axs[0])
     for ax, kind in zip(axs, ("in-layer", "between layers")):
         if S: draw_groups(ax, groups, a, S["bounds"], h, s, arrows, outline="white")
         else: ax.plot(f["marks"][:, o[0]], f["marks"][:, o[1]], ".", color="white", ms=1.5); ax.plot(f["loads"][:, o[0]], f["loads"][:, o[1]], ".", color="magenta", ms=1.5)
