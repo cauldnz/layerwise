@@ -83,6 +83,29 @@ When comparing case files, `compare` checks the case, mesh files and any supplie
 inputs in `results/<case name>/`. It can't detect changes to an installed slicer, material database or solver.
 Rerun explicitly into separate directories after changing those. Passing two results files compares them as saved.
 
+Above each table `compare` prints what differs between the two setups. When nothing differs it prints nothing extra.
+
+- `What changed from A to B` lists print settings, material, parts, modifiers, the source of the mass, and changes in
+  the size of the load. These are often the point of the comparison. Sag is scaled to A's load, so a different load size
+  alone is fair to compare, except with a gap in the contact, where it is a warning.
+- `WARNING: A and B are not held and loaded the same way` lists a support or load found in one run only, a support of
+  another kind or holding other axes, a load that acts another way or on another face, and a patch that moved or changed
+  size. The verdicts still follow, but they may describe the setup and not the design. When the governing load case
+  differs, the warning says so.
+
+A patch counts as moved when it shifts more than two grid cells and more than 5% of the distance from support to load.
+A shift between the two limits is only listed. Shifts are measured between supports and loads, so a mesh exported from
+another origin, or turned by a quarter or half turn, does not warn when the saved mesh bounds show it. When they cannot,
+the warning says which turn would explain the difference. A turn that puts another side of the part on the bed
+warns. A wider wall face, a thicker plate round a screw, or a shelf that lifts its load does not. A longer arm in a
+named case does, because the load moves out with it: the longer lever is a harder question, which may be intended. A
+patch counts as resized when its area at least doubles or halves and a side changes by more than two and a half cells.
+
+The check reads `results.json` only. It cannot see contact settings, `exclude_radius`, print settings given to one part of an
+assembly, or the figures inside a custom material, because the results do not carry them. A field missing from an older file
+is skipped, and a note says when supports and loads could not be checked. With several load cases, only the governing case's
+supports and loads are compared.
+
 `compare` also writes `compare_build_<axis>.html` for each orientation the two runs share, into B's results folder or `--out DIR`.
 It is the two runs' 3D views side by side with one camera: turn, zoom, recolour or cut either and the other follows. The buttons
 along the top take both to the whole part, a hot spot or the weakest spot of either run, so the place a verdict is about can be
