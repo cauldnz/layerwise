@@ -446,3 +446,34 @@ removal when that case runs alone and is not once a tip load is run with it.
 **The contact run that used to stall** (issue #36). The shower hook on its glass block, 48,235 elements: the tug case
 now settles in 18 passes and 67 s, and straight down in 47 s. The same case was stopped by hand after 12 minutes
 before the pass loop was changed to stop going round in circles (#56); which change cured it was not isolated.
+
+## Cells across a section (26 December 2026)
+
+What six cells across the thinnest section buys (issue 121, `cells_check.py`). An 80 x 8 x 4 mm cantilever, solid and
+isotropic, loaded at the tip, sag against beam theory with shear (2.004 mm). In the last two columns the 4 mm is n + 0.4
+or n + 0.6 cells, so the grid rounds it down to n or up to n + 1, and the 8 mm width rounds too.
+
+| Cells across, n | Whole number of cells | n + 0.4 | n + 0.6 |
+|---|---|---|---|
+| 1 | -35% | +65% | -52% |
+| 2 | -13% | +45% | -37% |
+| 3 | -7% | +32% | -28% |
+| 4 | -4% | +25% | -23% |
+| 6 | -2% | +17% | -16% |
+| 8 | -2% | +13% | -13% |
+
+The elements are close by four cells. Rounding the thickness to the grid is the larger error and falls only as
+one over the cell count, so `suggested_h` divides the section exactly. That helps a section lying along an axis with a
+face on the grid. It cannot help a slanted or curved one, or one whose faces start between grid lines, such as the tyre
+lever's 6.5 mm stem (solid, z up, 50 N, four grid positions):
+
+| h, mm | Cells across | Sag, mean, mm | Lowest and highest, mm |
+|---|---|---|---|
+| 3.25 | 2.0 | 23.8 | 15.1, 31.4 |
+| 2.17 | 3.0 | 20.1 | 13.2, 24.0 |
+| 1.63 | 4.0 | 20.0 | 14.3, 23.0 |
+| 1.08 | 6.0 | 20.6 | 17.1, 25.1 |
+| 0.75 | 8.7 | 20.2 | 16.2, 22.4 |
+| 0.54 | 12.0 | 20.0 | 19.5, 20.9 |
+
+The mean settles by three cells. One run does not: at six cells it can still be 20% out, which `--grid-shift` shows.

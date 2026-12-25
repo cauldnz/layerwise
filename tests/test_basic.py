@@ -1051,3 +1051,39 @@ def test_solid_bending_bar_against_the_beam_formula(tmp_path):
     s = importlib.util.spec_from_file_location("mytechfun_check", os.path.join(os.path.dirname(__file__), "..", "validation", "mytechfun_check.py")); v = importlib.util.module_from_spec(s); s.loader.exec_module(v)
     r = v.bar(0.5, 64, 100.0, str(tmp_path)); m = materials.material("PETG"); hand = 2 * m["Xt"] * 10 * 16 / (3 * 64)
     assert 100.0 * 64 ** 3 / (4 * 10 * 64 * r["sag_mm"]) == pytest.approx(m["Ep"], rel=0.02) and r["governs"] == "in-layer" and hand < r["first_failure_N"] < 1.25 * hand
+
+def _slab(lo, hi):
+    import trimesh
+    m = trimesh.creation.box(np.subtract(hi, lo)); m.apply_translation((np.array(lo) + hi) / 2.0); return m
+
+def test_thinnest_section_is_the_one_that_carries_load():
+    """Issue 121: a throat, a plate and a round bar give their real thickness; slanted edges, a pointed tip, small raised
+    detail and the inside of overlapping bodies do not."""
+    import trimesh
+    from layerwise.sections import thinnest
+    s = thinnest(_slab((5, 0, 0), (65, 20, 7))); assert s["mm"] == 7.0 and s["across"] == "z" and s["at_mm"][2] == 3.5 and "detail" not in s
+    bone = trimesh.boolean.union([_slab((0, 0, 0), (30, 30, 20)), _slab((25, 5, 8), (55, 25, 11)), _slab((50, 0, 0), (80, 30, 20))]); s = thinnest(bone)        # a 3 mm throat between two blocks
+    assert s["mm"] == 3.0 and s["across"] == "z" and 30 < s["at_mm"][0] < 50 and s["at_mm"][2] == 9.5
+    s = thinnest(trimesh.creation.cylinder(4, 60, sections=64)); assert s["mm"] == pytest.approx(8, abs=0.05)
+    wedge = trimesh.convex.convex_hull(np.array([[x, y, z] for y in (0, 20) for x, z in ((0, 0), (50, 0), (50, 8), (12, 8))], float)); assert thinnest(wedge)["mm"] == 8.0      # comes to a sharp edge at x = 0
+    text = trimesh.boolean.union([_slab((0, 0, 0), (60, 40, 8))] + [_slab((10 + 6 * i, 15, 7), (10.8 + 6 * i, 21, 8.8)) for i in range(5)]); assert thinnest(text)["mm"] == 8.0          # raised strokes 0.8 mm wide
+    lap = trimesh.util.concatenate([_slab((0, 0, 0), (40, 20, 10)), _slab((0, 0, 9), (40, 20, 20))]); assert thinnest(lap)["mm"] == 20.0                                               # not the 1 mm the two bodies share
+    tab = trimesh.boolean.union([_slab((0, 0, 0), (100, 100, 8)), _slab((99, 45, 3), (125, 55, 5))]); s = thinnest(tab); assert s["mm"] == 8.0 and s["detail"]["mm"] == 2.0 and s["detail"]["at_mm"][0] > 100      # under 5% of the surface: given as a detail
+
+def test_inspect_suggests_h_from_the_thinnest_section(tmp_path):
+    """Issue 121: six cells across the section where that is affordable; where it is not, both figures and a plain warning."""
+    from layerwise.inspect import inspect
+    ex = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
+    r = inspect(os.path.join(ex, "l_bracket", "l_bracket.stl")); assert r["thinnest_section"]["mm"] == 6.0 and r["suggested_h"] == 1.0 and r["suggested_h_gives"]["cells_across_thinnest"] == 6.0 and "h_warning" not in r
+    assert r["suggested_h_gives"]["elements"] == pytest.approx(20100, rel=0.02) and r["h_for_six_cells"]["h"] == 1.0
+    r = inspect(os.path.join(ex, "handle", "handle.stl")); assert r["thinnest_section"]["mm"] == pytest.approx(2.92, abs=0.02) and r["suggested_h_gives"]["cells_across_thinnest"] == 3.0 and r["suggested_h_gives"]["elements"] <= 100000
+    assert r["h_for_six_cells"]["elements"] > 400000 and "gets 3.0 cells" in r["h_warning"] and "0.487" in r["h_warning"]
+    _slab((0, 0, 0), (200, 200, 1)).export(tmp_path / "sheet.stl"); r = inspect(str(tmp_path / "sheet.stl")); assert 0.7 < r["suggested_h"] < 0.8 and r["suggested_h_gives"]["elements"] <= 100000 and "h_warning" in r      # under two cells: as fine as is affordable
+
+def test_a_run_warns_when_the_thinnest_section_is_three_cells(tmp_path):
+    """Issue 121: three cells or fewer, and the result says how many."""
+    from layerwise import case as C
+    def said(h):
+        out = []; C.run(_box_case(tmp_path, h=h), str(tmp_path), log=lambda x: out.append(x), dry_run=True); return [x for x in out if "thinnest section" in x]
+    t = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]["thinnest_section"]; assert set(t) == {"part", "mm", "at_mm", "cells"} and t["part"] == "part"
+    assert not said(t["mm"] / 4) and "3.0 cells across" in said(t["mm"] / 3)[0]
