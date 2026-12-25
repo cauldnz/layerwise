@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>layerwise compare</title>
+<style>
+html,body{margin:0;height:100%;background:#f3f3f1;color:#1a1a1a;font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column}
+#top{padding:8px 10px;border-bottom:1px solid #d5d5d0;background:#fff;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+#top b{font-size:15px}#views{display:flex;flex-wrap:wrap;gap:6px}
+button{border:1px solid #9a9a94;border-radius:6px;background:#fff;padding:6px 9px;font:inherit;color:inherit}button.on{background:#1a1a1a;color:#fff}
+details{flex-basis:100%}summary{display:inline-block;list-style:none;border:1px solid #9a9a94;border-radius:6px;padding:4px 9px}summary::-webkit-details-marker{display:none}
+pre{margin:6px 0 0;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;overflow:auto;max-height:40vh}
+#panes{flex:1;display:flex;min-height:0}#panes iframe{flex:1;min-width:0;min-height:0;border:0}#panes iframe+iframe{border-left:1px solid #9a9a94}
+@media (max-width:760px){#views{flex-wrap:nowrap;overflow-x:auto;flex-basis:100%}#views button{white-space:nowrap}#top b{font-size:13px}#panes{flex-direction:column}#panes iframe+iframe{border-left:0;border-top:1px solid #9a9a94}}
+</style></head><body>
+<div id="top"><b id="title"></b><span id="views"></span><details id="tab"><summary>Table</summary><pre id="text"></pre></details></div>
+<div id="panes"><iframe id="A" title="A"></iframe><iframe id="B" title="B"></iframe></div>
+<script>
+"use strict";
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id); $("title").textContent = D.title; $("text").textContent = D.text;
+// Each pane is the run's own 3D view. This is added to it: it reports the camera, colouring and cut whenever the pane redraws, and takes them from the other pane.
+const stacked = matchMedia("(max-width:760px)").matches, HOOK = name => `<script>(() => { const me = ${JSON.stringify(name)}, home = ctr.slice(), draw0 = draw; let quiet = false, sent = "";
+  $("title").textContent = me + ": " + D.title; if (me == "B" && ${stacked}) $("bar").style.display = "none";     // stacked on a phone: one set of controls drives both
+  const state = () => ({yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, pan: cam.pan.slice(), mode, cutAxis, cutT, marks: $("marks").checked, foc: ctr.map((v, i) => v - home[i])});
+  const tell = () => { const s = JSON.stringify(state()); if (!quiet && s != sent) { sent = s; parent.postMessage({from: me, state: JSON.parse(s)}, "*"); } };
+  draw = function () { draw0(); tell(); }; $("marks").addEventListener("change", tell); $("reset").addEventListener("click", () => { home.forEach((v, i) => ctr[i] = v); draw(); });
+  addEventListener("message", e => { const s = e.data && e.data.state; if (!s) return; quiet = true;
+    const rebuild = s.mode != mode || s.cutAxis != cutAxis || s.cutT != cutT; cam.yaw = s.yaw; cam.pitch = s.pitch; cam.dist = s.dist; cam.pan = s.pan.slice(); s.foc.forEach((v, i) => ctr[i] = home[i] + v);
+    mode = s.mode; cutAxis = s.cutAxis; cutT = s.cutT; $("marks").checked = s.marks; $("cut").value = Math.round(cutT * 1000); $("key").style.display = mode == "plain" ? "none" : "";
+    [...$("mode").children].forEach(b => b.classList.toggle("on", b.dataset.m == mode)); [...$("axis").children].forEach(b => b.classList.toggle("on", +b.dataset.a == cutAxis));
+    sent = JSON.stringify(state()); if (rebuild) build(); else draw0(); quiet = false; });
+  parent.postMessage({from: me, hello: {hot: D.hot, weak: D.weak, home, size}}, "*"); })();<\/script>`;
+const frames = {A: $("A"), B: $("B")}, info = {};
+for (const k of ["A", "B"]) frames[k].src = URL.createObjectURL(new Blob([D[k].replace("</body>", HOOK(k) + "</body>")], {type: "text/html"}));
+const other = k => frames[k == "A" ? "B" : "A"].contentWindow;
+let last = null;
+function goto(point, btn) {                                                   // both panes look at the same place: a point in the part's own millimetres, or each part's middle
+  if (!last || !info.A || !info.B) return; [...$("views").children].forEach(b => b.classList.toggle("on", b == btn));
+  for (const k of ["A", "B"]) { const s = {...last, pan: [0, 0], dist: info.A.size * (point ? 0.6 : 1.55), foc: point ? point.map((v, i) => v - info[k].home[i]) : [0, 0, 0]}; frames[k].contentWindow.postMessage({state: s}, "*"); }
+}
+function buttons() {
+  if (!info.A || !info.B) return; const v = $("views"); v.innerHTML = "";
+  const add = (label, point, tip) => { const b = document.createElement("button"); b.textContent = label; b.title = tip || ""; b.onclick = () => goto(point, b); v.appendChild(b); return b; };
+  add("Whole part", null).classList.add("on");
+  for (const k of ["A", "B"]) { for (const q of info[k].hot) add(`${k} spot ${q.n}`, q.at, q.text); if (info[k].weak) add(`${k} weakest`, info[k].weak.at, info[k].weak.text); }
+}
+addEventListener("message", e => { const m = e.data; if (!m || !frames[m.from] || e.source != frames[m.from].contentWindow) return;
+  if (m.hello) { info[m.from] = m.hello; buttons(); if (last) frames[m.from].contentWindow.postMessage({state: last}, "*"); }
+  if (m.state) { last = m.state; other(m.from).postMessage({state: m.state}, "*"); if (!m.state.foc.some(v => v)) [...$("views").children].forEach((b, i) => b.classList.toggle("on", !i)); } });
+</script></body></html>

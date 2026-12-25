@@ -1,4 +1,4 @@
-"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]
+"""layerwise inspect MESH [--recentre] [--object N] [--out DIR]   |   layerwise run case.json [--out DIR] [--dry-run] [--grid-spread] [--grid-shift]   |   layerwise compare A B [--out DIR]   |   layerwise expand case.json   |   layerwise materials [list | import WORKBOOK.xlsx | show FAMILY]
 A mistake in a case or a mesh is answered with one or two lines on stderr and exit code 1; --debug on any command shows the traceback."""
 import sys, os, json, argparse
 
@@ -90,7 +90,7 @@ def call(argv=None):
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
     r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: an estimate of sensitivity to grid placement")
-    c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a", help="baseline case or results.json (run the baseline with --grid-shift to judge strength)"); c.add_argument("b", help="revised case or results.json")
+    c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a", help="baseline case or results.json (run the baseline with --grid-shift to judge strength)"); c.add_argument("b", help="revised case or results.json"); c.add_argument("--out", help="folder for compare_build_<axis>.html, the two runs side by side in 3D (default: B's results folder)")
     e = sub.add_parser("expand", parents=[dbg]); e.add_argument("case")
     i = sub.add_parser("inspect", parents=[dbg]); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
     m = sub.add_parser("materials", parents=[dbg]); m.add_argument("action", choices=["list", "import", "show"]); m.add_argument("arg", nargs="?")
@@ -118,7 +118,11 @@ def call(argv=None):
         print(show(top, "")); return 0
     if a.cmd == "compare":
         from . import compare as X
-        print(f"A = {a.a}\nB = {a.b}"); print(X.compare(X.results(a.a, shift=True), X.results(a.b))); return 0
+        A, B = X.results(a.a, shift=True), X.results(a.b); text = X.compare(A, B); print(f"A = {a.a}\nB = {a.b}"); print(text)
+        made, missed = X.views(a.a, a.b, A, B, a.out or X.folder(a.b), text)
+        for q in made: print("Side by side in 3D, one camera:", q)
+        for q in missed: print("No side-by-side view,", q)
+        return 0
     from . import case as C, plot, view3d, compare as X
     base = os.path.dirname(os.path.abspath(a.case)); case = json.load(open(a.case))
     if a.no_slice: case["slice"] = False                                     # the estimate, as an unsliced case file would ask; load cases inherit it

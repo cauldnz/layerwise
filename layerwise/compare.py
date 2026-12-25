@@ -78,6 +78,29 @@ def results(path, log=print, shift=False):
     stamp.write_text(signature())
     return json.loads(result.read_text())
 
+def folder(path):
+    """Where the results of a case or a results.json are kept."""
+    path = Path(path).absolute()
+    return path.parent if path.name == "results.json" or isinstance(json.loads(path.read_text()), list) else path.parent / "results" / path.stem
+
+def views(a, b, A, B, out, text=""):
+    """Write compare_build_<axis>.html into `out` for every orientation both runs share and both saved a 3D view of: A and B
+    side by side with one camera (view3d.compare). With several load cases each side shows its governing one.
+    Returns the paths written and, for each orientation left out, why."""
+    from . import view3d
+    da, db = folder(a), folder(b); B = {r["build_axis"]: r for r in B}; made, missed = [], []
+    tables = {t.split()[1]: t for t in text.split("\n\n") if t.startswith("build ")}
+    for ra in A:
+        ax = ra["build_axis"]; rb = B.get(ax)
+        if rb is None: continue
+        page = lambda d, r: d / r.get("governing_load_case", "") / f"view_build_{ax}.html"
+        pa, pb = page(da, ra), page(db, rb); gone = [str(q) for q in (pa, pb) if not q.exists()]
+        if gone: missed.append(f"build {ax}: no 3D view at {' or '.join(gone)}. Run that case again to get one."); continue
+        name = lambda k, d, r: f"{k} = {d.name}" + (f", load case {r['governing_load_case']}" if "governing_load_case" in r else "")
+        Path(out).mkdir(parents=True, exist_ok=True)
+        made.append(view3d.compare(pa, pb, str(Path(out) / f"compare_build_{ax}.html"), f"{name('A', da, ra)} against {name('B', db, rb)}, build {ax}", tables.get(ax, "")))
+    return made, missed
+
 SLICED_MASS = 0.005                                                           # a slicer's own rounding of filament used
 
 def _spot(a, b, h):

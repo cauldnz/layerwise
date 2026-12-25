@@ -67,6 +67,10 @@ layerwise compare bare/results.json braced/results.json
 For another 3.65 g the brace cuts the calculated sag by about three quarters. The unbraced deflection
 is well outside what I'd trust this model to predict accurately. That's the version I'd test first.
 
+`compare` also writes the two runs side by side in 3D. Turn one and the other follows:
+
+![The bracket without and with its brace, side by side in 3D on one camera.](docs/images/strut_compare_3d.png)
+
 ### Reading the map
 
 Back on the original L-bracket, look at the upright print. The right-hand panel shows the between-layer failure index. It goes red up the

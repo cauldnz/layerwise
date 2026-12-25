@@ -82,6 +82,11 @@
 When comparing case files, `compare` checks the case, mesh files and any supplied G-code against cached
 inputs in `results/<case name>/`. It can't detect changes to an installed slicer, material database or solver.
 Rerun explicitly into separate directories after changing those. Passing two results files compares them as saved.
+
+`compare` also writes `compare_build_<axis>.html` for each orientation the two runs share, into B's results folder or `--out DIR`.
+It is the two runs' 3D views side by side with one camera: turn, zoom, recolour or cut either and the other follows. The buttons
+along the top take both to the whole part, a hot spot or the weakest spot of either run, so the place a verdict is about can be
+checked in both. With several load cases each side shows its governing one. One file, opens offline; on a phone the panes stack.
 If grid sensitivity is missing, rerun the baseline with `--grid-shift` (or `--grid-spread` for sliced assemblies).
 
 ## The pictures

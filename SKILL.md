@@ -63,6 +63,8 @@ layerwise run revised.json --out new
 layerwise compare old/results.json new/results.json
 ```
 
+`compare` also writes `compare_build_<axis>.html`: both results in 3D, side by side, with one camera.
+
 Run the baseline first. Use `--grid-spread` instead of `--grid-shift` for a sliced assembly.
 Inspect `map_build_<axis>.png` and the selected fields in `results.json` before proposing a change.
 Read [results.md](docs/results.md) for field definitions and [how-it-works.md](docs/how-it-works.md)
