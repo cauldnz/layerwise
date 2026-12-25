@@ -27,6 +27,12 @@ be told what's in it. With the Rust core and a slicer installed, layerwise reads
 and estimates the fraction of each cell occupied by walls and skins. Otherwise it estimates the
 shell from the wall count, line width and solid layers.
 
+These are linear eight-node hexahedra (Hex8), not shell or beam elements. Fully integrated Hex8 elements can be
+too stiff in bending when a thin wall has only one or two cells through it. Centre stress, stepped surfaces and a
+sharply changing load or contact patch make grid size and origin matter. A comparison of close designs needs at
+least one `--grid-shift` or `--grid-spread` run on the baseline, and a thin member should have several cells
+through its loaded section.
+
 Sparse infill contributes stiffness without modelling each strand. For infill fraction `f`, the
 default stiffness relative to solid material is `min(1, 0.5*f + 1.6*f*f)`, about 11% at 15% infill.
 This is a modelling assumption. It can't distinguish the stiffness of two patterns at the same
@@ -35,12 +41,15 @@ fraction, rounded to discrete steps. The strength check includes cells with at l
 after rounding and cells at full stiffness. It doesn't check individual sparse infill strands.
 
 Each cube's stiffness and strength also depend on which way the layers run through it. Strength gets checked twice,
-along the layers against the plastic's own strength and between them against the layer bond in pull and in shear, and
-whichever goes first is what the result reports as `in-layer` or `between layers`. If the layers separate, try rotating the part.
+along the layers against maximum principal tension and between them with a quadratic interaction of through-layer
+tension and resultant through-layer shear. Between-layer compression is not checked. The interaction is an
+engineering assumption, not a failure envelope measured from mixed-mode print tests. Whichever goes first is what
+the result reports as `in-layer` or `between layers`. If the layers separate, try rotating the part.
 
 A sharp corner can make the peak stress depend heavily on cell size. For each failure mode we
 take the 99.8th percentile of its positive indices in the checked cells. The larger of the two
 sets the reported load. Some cells can already exceed their limit at that load.
+`first_failure_N` is therefore a tail-screened estimate, not the load at the literal first failed cell.
 [Reading the results](results.md) explains how to check for a local weakness.
 
 ## When can you scale a result?
@@ -53,7 +62,9 @@ bear against it and which lift away.
 If a clip closes a gap, the part can stiffen suddenly. Even after contact, the deflection includes
 the travel needed to close the gap. Solve at each working load. Don't scale reactions or treat
 the extrapolated failure load as reliable when `scaling_warning` appears. The model doesn't
-follow large rotations, a hook slipping off a bar or a shelf creeping under load over time.
+follow large rotations, a hook slipping off a bar or a shelf creeping under load over time. A large scaled
+deflection is another reason not to treat an extrapolated load as a failure prediction; `scaling_warning`
+currently only identifies initial contact gaps.
 
 ## How it's checked
 

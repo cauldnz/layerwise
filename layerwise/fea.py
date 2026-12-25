@@ -29,7 +29,7 @@ BEAD = (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S"))                             # a
 def override(m, over):
     """A family's dict with some figures replaced (`over`, rho in g/mm3). Nothing else moves with them, except that an
     across-bead figure not given follows its across-layer one, as it does in the family."""
-    m = dict(m, **over); m["provenance"] = dict(m.get("provenance", {}), **{k: "the case's own figure" for k in over})
+    m = _materials.Material(m, **over); m["provenance"] = dict(m.get("provenance", {}), **{k: "the case's own figure" for k in over})
     for k, z in BEAD:
         if z in over and k not in over: m[k] = m[z]; m["provenance"][k] = f"= {z}, the case's own figure"
     m["source"] = f"{m['source']}, with the case's own {', '.join(over)}"; m["overrides"] = over; return m
@@ -45,12 +45,24 @@ def resolve_material(mat=None, log=None):
     the same in every direction, solid, checked against `strength` (largest principal tension) only if it is given."""
     if mat is None: mat = "PETG"
     if isinstance(mat, str): return _materials.material(mat)
-    if "source" in mat: return mat                                           # from materials.material, or through here already
+    if isinstance(mat, _materials.Material): return mat
+    material_meta = ("Sp", "creep_60s_factor", "heat_limit_C", "torque_layer_ratio", "family", "level",
+                     "anchor", "source", "provenance", "warnings", "overrides")
+    if "source" in mat and all(k in mat for k in ("family", "level", "anchor", "provenance", "warnings")):
+        odd = [k for k in mat if k not in REQUIRED + tuple(k for k, _ in BEAD) + material_meta]
+        missing = [k for k in REQUIRED if k not in mat]
+        if odd: raise ValueError(f'material: unknown key {_keys(odd)} in a resolved-material dict.')
+        if missing: raise ValueError(f'material: resolved-material dict lacks {_keys(missing)}.')
+        if mat.get("rho") is not None and mat["rho"] >= 0.02:
+            raise ValueError('material: a copied resolved-material dict uses "rho" in g/mm3, but this value looks like g/cm3. Use a named material with "base" overrides, or provide a custom dict without material metadata.')
+        return _materials.Material(mat)
     if mat.get("isotropic"):
+        odd = [k for k in mat if k not in ("isotropic", "E", "nu", "rho", "strength")]
+        if odd: raise ValueError(f'material: unknown key {_keys(odd)} in an "isotropic" dict. The keys are "isotropic", "E", "nu", "rho" and "strength".')
         lacks = [k for k in ("E", "nu") if k not in mat]
         if lacks: raise ValueError(f'material: the "isotropic" dict lacks {_keys(lacks)}. It takes "E" (MPa), "nu", "rho" (g/cm3) and, to have it checked, "strength" (MPa).')
         if "base" in mat: raise ValueError('material: "base" starts from a printed family, so it cannot go with "isotropic"')
-        X = float(mat.get("strength", math.inf)); return dict(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None, source="the case's own figures")
+        X = float(mat.get("strength", math.inf)); return _materials.Material(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None, source="the case's own figures")
     mat = dict(mat); figures = REQUIRED + tuple(k for k, _ in BEAD)
     if mat.get("rho") is not None:
         if mat["rho"] < 0.02 and log: log(f'material: "rho": {mat["rho"]:g} is read as g/mm3, the unit before this version ({1000 * mat["rho"]:g} g/cm3). Give "rho" in g/cm3.')
@@ -63,7 +75,9 @@ def resolve_material(mat=None, log=None):
     missing = [k for k in REQUIRED if k not in mat]
     if missing: raise ValueError(f'material: the dict lacks {_keys(missing)}. A printed material takes {_keys(REQUIRED)} (MPa, "rho" in g/cm3; the table is in docs/materials.md). '
                                  'To give only some figures and take the rest from a family, add "base": "PETG" to the dict.')
-    return dict(mat, source="the case's own figures")
+    odd = [k for k in mat if k not in figures]
+    if odd: raise ValueError(f'material: unknown key {_keys(odd)} in a printed-material dict. The figures that can be given are {_keys(figures)}.')
+    return _materials.Material(mat, source="the case's own figures")
 
 
 FORMAT = "LWS4"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads

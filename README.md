@@ -75,16 +75,16 @@ wall side of the upright leg, above the screw, where the shelf is trying to leve
 ![Stress map of the L-bracket printed standing up. Left: along the layers. Right: between them.](docs/images/l_bracket_map.png)
 
 The numbered rings are hot spots, the diamond marks the weakest local region, and the boxes are where to try adding or
-removing material. Every run also writes a 3D version you open in a browser, turn round and cut
+removing material. Every solved run also writes a 3D version you open in a browser, turn round and cut
 open. Here's one of my bungee hooks:
 
 ![A bungee hook in the 3D view, with the pull, a hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
 
 ## With an agent
 
-Hand your agent [SKILL.md](SKILL.md). It's kept short and points into [docs/](docs/) for the rest. The loop goes:
-look at the mesh with `layerwise inspect`, write a case saying how the part is held and loaded, check it with
-`--dry-run`, run it, change one thing, run `layerwise compare`. Check the picture before solving. It's easy to put the load on the underside of a shelf by accident.
+Hand your agent [SKILL.md](SKILL.md). It points into [docs/](docs/) for the rest. Start with `layerwise inspect`,
+then write the case, check support and load placement with `--dry-run`, solve it, change one thing and use
+`layerwise compare`. Check the picture before solving: it is easy to put the load on the underside of a shelf.
 
 ![Where the screw, the wall and the load landed on the L-bracket.](docs/images/l_bracket_setup.png)
 

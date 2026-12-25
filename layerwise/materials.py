@@ -23,6 +23,9 @@ heat_limit_C, torque_layer_ratio, family, level, anchor, provenance, warnings.
 """
 import csv, os
 
+class Material(dict):
+    """A material dict produced and normalised by this package, not a case-file input."""
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIPPED = os.path.join(HERE, "data", "mytechfun_petg.csv")       # PETG only, with MyTechFun's credit (see README)
 LOCAL = os.path.join(os.environ.get("LAYERWISE_HOME", os.path.join(os.path.expanduser("~"), ".layerwise")), "mytechfun_families.csv")
@@ -119,8 +122,8 @@ def _datasheet(family, level, rho):
     warn.append(f"datasheet figures only: the layer strengths are the {DEFAULT_TDS[family]} sheet's, marked down by PETG's measured shortfall. Measured layer adhesion for {family} is in MyTechFun's table, "
                 "for his Patreon supporters (patreon.com/mytechfun); then `layerwise materials import <workbook.xlsx>`")
     if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
-    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S, creep_60s_factor=None, heat_limit_C=None, torque_layer_ratio=None,
-                family=family, level=level, anchor=DEFAULT_TDS[family], source=f"datasheet ({DEFAULT_TDS[family]})", provenance=prov, warnings=warn)
+    return Material(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S, creep_60s_factor=None, heat_limit_C=None, torque_layer_ratio=None,
+                    family=family, level=level, anchor=DEFAULT_TDS[family], source=f"datasheet ({DEFAULT_TDS[family]})", provenance=prov, warnings=warn)
 
 def available():
     """Families that work here: those with measured layer figures (the shipped PETG row, or an imported table), then those on datasheet figures."""
@@ -215,9 +218,9 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     prov["nu"] = "ASSUMED 0.38"; prov["Gz_factor"] = "ASSUMED 0.85 of Ez / (2 (1 + nu))"
     if fibre: warn.append("fibre-filled: in-layer properties depend on line direction, which the rig does not model")
 
-    return dict(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S,
-                creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
-                family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
+    return Material(Ep=Ep, Ez=Ez, nu=NU, Gz_factor=GZ_FACTOR, Xt=Xt, Zt=Zt, S=S, rho=rho, Sp=Sp, Ey=Ez, Yt=Zt, Sy=S,
+                    creep_60s_factor=creep60, heat_limit_C=ht, torque_layer_ratio=tr,
+                    family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
 
 
 UNITS = dict(Ep="MPa", Ez="MPa", Ey="MPa", Xt="MPa", Zt="MPa", S="MPa", Yt="MPa", Sy="MPa", Sp="MPa", rho="g/cm3", heat_limit_C="C")
