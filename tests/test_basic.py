@@ -438,7 +438,7 @@ def test_grid_reruns_say_so_and_print_what_moved(tmp_path, capsys):
     from layerwise import cli
     f = tmp_path / "case.json"; f.write_text(json.dumps(_box_case(tmp_path))); assert cli.main(["run", str(f), "--grid-shift", "--grid-spread"]) == 0; said = capsys.readouterr().out.splitlines()
     r = json.load(open(tmp_path / "results" / "results.json"))[0]; at = lambda t: next(i for i, l in enumerate(said) if t in l)
-    assert at("running again with the grid moved a quarter cell") < at("build z took") + 99 and at("running again on a grid 1.25 times coarser") < at("with both solves") < at("build z: ")
+    assert at("running again with the grid moved a quarter, a half and three quarters") < at("with all 4 solves") and at("running again on a grid 1.25 times coarser") < at("with both solves") < at("build z: ")
     assert said[at("  grid shift, build z: mass")].count("%") == 6 and "first failure" in said[at("  grid shift")] and said[at("  grid spread (h 2 and 2.5 mm), build z: mass")].count("%") == 6
     assert "h_mm" not in r["grid_shift"] and r["total_s"] >= r["solve_s"] >= 0 and r["slice_s"] == 0 and "seconds" not in r                       # issue #83: slicing, the solver alone, and everything
 

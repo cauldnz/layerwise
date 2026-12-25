@@ -17,10 +17,12 @@ def metrics(r):
              print_time_min=r.get("print_time_min"), support_mass_g=r.get("support_mass_g"))
     return {k: v for k, v in m.items() if isinstance(v, (int, float))}
 
-def spread(fine, coarse):
-    """Relative difference per metric between two runs of one case at two grid sizes."""
-    a, b = metrics(fine), metrics(coarse)
-    return dict(h_mm=[fine["grid_mm"], coarse["grid_mm"]], **{k: round(abs(a[k] - b[k]) / max((abs(a[k]) + abs(b[k])) / 2, 1e-12), 3) for k in a if k in b})
+def spread(fine, coarse, *more):
+    """How far each metric moves between runs of one case, as a share of its size: largest less smallest over their mean.
+    Two runs at two grid sizes, or one run and the same grid moved to other places."""
+    ms = [metrics(r) for r in (fine, coarse) + more]
+    def one(k): v = [m[k] for m in ms]; return round((max(v) - min(v)) / max((abs(max(v)) + abs(min(v))) / 2, 1e-12), 3)
+    return dict(h_mm=[fine["grid_mm"], coarse["grid_mm"]], **{k: one(k) for k in ms[0] if all(k in m for m in ms)})
 
 def _inputs(path, case):
     """Fingerprint the case and source files, including parts and load-case overrides."""
@@ -155,7 +157,7 @@ def compare(A, B):
         if a.get("needs_supports") != b.get("needs_supports") and "needs_supports" in a and "needs_supports" in b: out.append(f"note: {'A' if a['needs_supports'] else 'B'} needs supports in this orientation and the other does not.")
         sa, sb = a.get("material_source"), b.get("material_source")
         if sa != sb: out.append(f"WARNING: the two runs used different material figures ({sa} and {sb}).")
-        src = "noise: measured grid_shift (same grid size, grid moved a quarter cell)" if shift else "noise: measured grid_spread" if ga or gb else "noise: not measured"
+        src = "noise: measured grid_shift (same grid size, grid moved by quarter cells)" if shift else "noise: measured grid_spread" if ga or gb else "noise: not measured"
         if unjudged: out.append(f"Not judged ({', '.join(unjudged)}): neither run measured its grid noise, so a difference cannot be told from where the grid happened to fall. Run A again with --grid-shift, or give compare the two case files.")
         if gap:
             out.append("WARNING: " + gap)
