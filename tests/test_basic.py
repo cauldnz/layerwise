@@ -91,7 +91,7 @@ def test_two_parts_bear_on_each_other():
     base = np.nonzero((X[:, 2] < 1e-9) & ~top)[0]; mid = np.nonzero(top & (np.abs(X[:, 0] - 20) < 1e-9) & (X[:, 2] > 15.9))[0]
     F = np.zeros(3 * M.nn); F[3 * mid + 2] = -200.0 / len(mid); M.find_pairs(); M.tangent = 0.0
     u = M.solve(np.concatenate([3 * base + d for d in range(3)] + [3 * mid, 3 * mid + 1]), F, tol=1e-9)
-    joint = abs(M.R[[b for a, b, _ in M.pairs]].sum()); ends = top & (X[:, 0] < 1e-9) & (X[:, 2] < 10.1)
+    joint = abs(M.C[[b for a, b, _ in M.pairs]].sum()); ends = top & (X[:, 0] < 1e-9) & (X[:, 2] < 10.1)
     assert 0 < M.closed.sum() < len(M.pairs) and joint == pytest.approx(200, rel=1e-3) and u[3 * np.nonzero(ends)[0] + 2].mean() > 0    # bears on the inner edges, lifts at the ends
 
 @needs_core
@@ -968,3 +968,33 @@ def test_a_modifier_reaches_the_slicer():
         xy = lo[:2] + (np.indices(n[:2]).reshape(2, -1).T + 0.5) * 0.5; r = np.linalg.norm(xy - xy.mean(0), axis=1).reshape(n[:2])   # the plate is square, so its middle is the hole
         ring.append(float((g["wall"] + g["skin"])[(r > 2.6) & (r < 6.4)].sum()))
     assert ring[1] > 1.5 * ring[0]
+
+def _resting(tmp_path, E, hold, force):
+    """A PETG block resting on a stiff block, the pair stuck together, pressed down and pushed sideways."""
+    import trimesh
+    top = trimesh.creation.box([20, 10, 10]); top.apply_translation([10, 5, 15]); top.export(tmp_path / "top.stl")
+    bot = trimesh.creation.box([30, 20, 10]); bot.apply_translation([10, 5, 5]); bot.export(tmp_path / "bot.stl")
+    return dict(parts=[dict(name="top", mesh="top.stl"), dict(name="bot", mesh="bot.stl", material=dict(isotropic=True, E=E, nu=0.22, rho=2.5), fixture=True)], h=2.0, build_axis="z",
+                contact=dict(clearance=0.0, friction="stick"), supports=[dict(name="glass", type="fixed", where=hold)],
+                loads=[dict(force=force, where=dict(all=[dict(part="top"), dict(plane=dict(axis="z", at="max"))]))])
+
+@needs_core
+def test_contact_onto_held_nodes_reaches_the_reactions(tmp_path):
+    """Issue 91: a fixture held on every node takes the load through contact straight onto held nodes. The supports still carry all of it."""
+    from layerwise import case as C
+    res = C.run(_resting(tmp_path, 70000.0, dict(part="bot"), [30, 0, -100]), str(tmp_path), log=lambda *a: None)[0]
+    assert res["reactions_N"]["glass"] == pytest.approx([-30, 0, 100], abs=0.2) and res["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05)
+    assert res["contact"]["force_N"] == pytest.approx(100, abs=0.5)
+
+@needs_core
+def test_sideways_tie_does_not_grow_with_a_stiff_fixture(tmp_path):
+    """Issue 92: a sliding pair is tied sideways by a small share of the softest part's stiffness, so a steel fixture and one ten times
+    stiffer give the same answer, and a wall the part also bears on does not lose load to the tie."""
+    from layerwise import case as C
+    def run(E):
+        c = _resting(tmp_path, E, dict(all=[dict(part="bot"), dict(plane=dict(axis="z", at="min"))]), [0, 0, -100]); c["contact"] = dict(clearance=0.0)
+        c["supports"].append(dict(name="stop", type="push_only", where=dict(all=[dict(part="top"), dict(plane=dict(axis="x", at=0))]), pushes="+x")); c["loads"][0]["force"] = [-20, 0, -100]
+        return C.run(c, str(tmp_path), log=lambda *a: None)[0]
+    a, b = run(2e5), run(2e6)
+    assert a["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05) and a["reactions_N"]["stop"][0] == pytest.approx(20, abs=0.5)
+    assert b["sag_mm"] == pytest.approx(a["sag_mm"], rel=0.02) and b["reactions_N"]["stop"][0] == pytest.approx(a["reactions_N"]["stop"][0], abs=0.2)

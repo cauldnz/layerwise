@@ -46,6 +46,8 @@
 - `groups`: where each support and load landed: `nodes`, `area_mm2`, `centre_mm`, `box_mm` and `on_faces` (the sides
   of the part's bounding box it touches). Check a load's `box_mm` covers one face, not a slab through the part.
 - `reactions_N`: the force each support, spring and displacement load puts on the part at the applied load. Check each fixing at the working load.
+  Forces between parts in contact are left out, so a held fixture shows what its own support carries. `balance_check` is what is left
+  when the supports are added to the load: it should be zero.
 - Older files included `sustained_load_N` (static load divided by three). This field has been removed. The solver has no creep model.
 - `buckling_N` estimates elastic buckling with the solved contact patch held fixed. A value below twice the failure estimate warrants a closer look. That threshold is a screening rule.
 - `hot_spots`: up to five places working hardest, with position, part and whether layers or plastic govern there. Put

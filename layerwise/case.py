@@ -410,7 +410,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         res["idle_share_of_shell"] = round(float(idle.sum() / max(shell_ok.sum(), 1)), 2)
         p8 = float(np.mean(work[shell_ok] ** 8) ** 0.125) if shell_ok.any() else 0.0; res["smooth_score_N"] = round(P / max(p8, 1e-12), 1)
         res["sensitivity"], blocks = sensitivity.regions(M, u, np.maximum(r["fi_in"], r["fi_il"]), near, lm | (M.held & (M.R != 0)).reshape(-1, 3).any(1), names, res["strength"]["median"]["first_failure_N"] / max(P, 1e-12), case.get("block_mm"), skip=fixt, keep=keep if keep.any() else None)
-        if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(np.abs(M.R[[int(q[1]) for q, c in zip(M.pairs, M.closed) if c]]).sum()), 1))
+        if M.pairs: res["contact"] = dict(pairs=len(M.pairs), closed=int(M.closed.sum()), force_N=round(float(M.pair_normal[M.closed].sum()), 1))
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
         if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")

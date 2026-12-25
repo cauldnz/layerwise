@@ -17,7 +17,7 @@ def model(parts=None, one=False):
     M = fea.Model(np.where(lab == 1, 1, 0) if one else lab, (0, 0, 0), h, 2, mat=PETG, sym_y=False, log=quiet, parts=parts); X = M.X; b2 = M.node_body == 1
     base = np.nonzero((X[:, 2] < 1e-9) & ~b2)[0]; top = b2 & (X[:, 2] > 16 - 1e-9); guide = np.nonzero(top & (np.abs(X[:, 0] - 20) < 1e-9))[0]
     return M, X, b2, base, guide, np.nonzero(top & (np.abs(X[:, 0] - 20) <= 2 + 1e-9))[0]
-def joint(M): return abs(M.R[[b for a, b, _ in M.pairs]].sum())
+def joint(M): return abs(M.C[[b for a, b, _ in M.pairs]].sum())
 def stress(M, u, S2): r = M.indices(u); return f"{np.abs(r['sig']).max():.2f}", f"{np.abs(S2).max():.2f}", f"{np.median(np.abs(r['sig'] - S2).max(1)) / np.abs(S2).max():.1e} of peak"
 
 print(f"A: beam's middle moved down 0.3 mm, h = {h}")

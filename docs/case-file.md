@@ -82,14 +82,14 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   profile shows; `"all"` also writes one map along each axis.
 - **Several parts**: replace `"mesh"` with `"parts": [{"name": "bracket", "mesh": "a.stl"}, {"name": "strut", "mesh":
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
-  freely. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
+  freely: only a weak sideways tie, a thousandth of the softer part's stiffness, stops a loose part drifting. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
   A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures: see Materials) and `"print"`
   settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
 - **A fixture** is a part that is there to load or hold the printed parts and is not being designed: a glass panel,
   a board, a pin. `"fixture": true` on a part leaves it out of `mass_g`, strength per gram, the strength check, hot
   spots, idle share and the add/remove regions; it is still solved and still pushes on its neighbours. The result
-  lists it under `fixtures`.
+  lists it under `fixtures`. Hold it wherever suits, the faces in contact included.
 - **A part that is not printed** (a board, a steel pin): give it `"material": {"isotropic": true, "E": 2500, "nu": 0.3,
   "rho": 0.65}` (MPa, g/cm3). It is solid and the same in every direction. No such materials ship: use the user's
   figures. It is a fixture unless the part says `"fixture": false`. With that and `"strength"` (MPa) in the dict, its

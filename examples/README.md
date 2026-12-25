@@ -26,12 +26,15 @@ the hole printing 6 walls and solid infill. PETG, 3 walls, 15 % infill, 0.5 mm g
 | | Plain | With the modifier |
 |---|---|---|
 | Sliced (Bambu Studio 2.9.2) | 543.6 N, 5.60 g, sag 0.20 mm, 40 min | 664.7 N, 6.04 g, sag 0.16 mm, 44 min |
-| Estimate (`--no-slice`) | 619.3 N, 6.13 g | 728.0 N, 6.36 g |
+| Estimate (`--no-slice`) | 607.1 N, 6.13 g | 728.1 N, 6.36 g |
 
 So 0.44 g and four minutes buy about 22 % more strength. Both runs warn that the highest stress is in the layer
 skipped where the plate bears on the wall. Run with the wall as a solid block in contact instead of a push-only
 support, the estimate gives 624 and 735 N, so that skipped layer does not change the answer here; it takes ten times
 as long.
+
+The sliced row and the solid-wall figures are from before 26 December 2026, when the sideways tie between a sliding pair stopped scaling
+with the stiffer part (issue 92). That moved the plain estimate from 619 to 607 N and left the modifier's alone.
 
 ## Twist-lock carabiner: CC BY-NC 4.0, not MIT
 
