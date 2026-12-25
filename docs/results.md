@@ -63,14 +63,14 @@
   made twice, the second time with the blocks moved half a block; a region only one of the two finds is listed under
   `unstable`, not as advice. The box boundaries and energy fractions can still change substantially.
   Check a proposed edit by rerunning the model.
-- `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case again at the same `h` with the
-  grid moved a quarter of a cell and records how far each number moved, as a fraction (the run also prints them
-  under each orientation's summary line, as percentages). This is the noise that matters
-  when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on the first version
-  of a design, or give `compare` the two case files and it does. On eleven example
-  cases first failure moved 1 to 16% (median 4%), and the two worst were parts held or loaded on a thin band
-  of nodes, whose size changes as the grid moves. Sliced runs can move more: 6 to 16% on eight cases, against 3 to 13%
-  unsliced. Without a measured figure `compare` says "not judged" for the grid's numbers and gives no verdict on them.
+- `grid_shift`: only after `layerwise run case.json --grid-shift`, which runs the case three more times at the same `h`
+  with the grid moved a quarter, a half and three quarters of a cell, and records how far each number spread across the
+  four runs, as a fraction (the run also prints them under each orientation's summary line, as percentages). This is
+  the noise that matters when two designs are compared at one `h`, and `layerwise compare` uses it first. Run it once on
+  the first version of a design, or give `compare` the two case files and it does. It takes three times as long again.
+  The part's outline on the grid is what moves: a 12.8 mm hook is 17 or 18 cells of 0.75 mm depending on where the grid
+  starts, and its stiffness follows. On the bungee hook, tyre lever and wall hook, unsliced, first failure spread 13%, 17% and 11%.
+  One rerun a quarter cell away, which is what this did before 26 December 2026, can read low: 4% on the wall hook. Without a measured figure `compare` says "not judged" for the grid's numbers and gives no verdict on them.
   Not yet for a sliced assembly: use `--grid-spread` there.
 - `grid_spread`: only after `--grid-spread`, which runs the case again on a grid 1.25 times coarser. It is the noise
   between two grid sizes, an alternative estimate that `compare` uses when there is no `grid_shift`.

@@ -20,6 +20,8 @@ def weak(r):
     if not w or w >= 0.8 * ff: return ""
     return f"; weakest spot {w} N at {r['weakest_spot_at_mm']}" + (" (BELOW the applied load)" if w < r["applied_load_N"] else "")
 
+SHIFTS = (0.25, 0.5, 0.75)        # where --grid-shift puts the grid again, in cells: one rerun a quarter cell away read low (issue 88)
+
 def headline(r):
     """What every summary line starts with: the orientation, whether it was sliced, whether it needs supports."""
     sup = (format(r["support_mass_g"], "g") + " g of them" if r.get("needs_supports_from") == "slicer" else format(r["overhang_area_mm2"], "g") + " mm2 of overhang") if r.get("needs_supports") else ""
@@ -89,7 +91,7 @@ def call(argv=None):
     r.add_argument("--no-slice", action="store_true", help="use the wall and infill estimate instead of slicing (sliced is the default when a slicer is found)")
     r.add_argument("--dry-run", action="store_true", help="place the supports and loads, write setup.png and say where each landed, then stop: no slicing, no solve")
     r.add_argument("--grid-spread", nargs="?", type=float, const=1.25, default=None, metavar="RATIO", help="also run at h x RATIO (default 1.25) and record how far each metric moved")
-    r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter of a cell, and record how far each metric moved: an estimate of sensitivity to grid placement")
+    r.add_argument("--grid-shift", action="store_true", help="also run at the same h with the grid moved a quarter, a half and three quarters of a cell, and record how far each metric spread: its sensitivity to grid placement")
     c = sub.add_parser("compare", parents=[dbg]); c.add_argument("a", help="baseline case or results.json (run the baseline with --grid-shift to judge strength)"); c.add_argument("b", help="revised case or results.json"); c.add_argument("--out", help="folder for compare_build_<axis>.html, the two runs side by side in 3D (default: B's results folder)")
     e = sub.add_parser("expand", parents=[dbg]); e.add_argument("case")
     i = sub.add_parser("inspect", parents=[dbg]); i.add_argument("mesh"); i.add_argument("--object", default=None); i.add_argument("--recentre", action="store_true"); i.add_argument("--out", default=".", help="folder for the picture (default: here, never beside the mesh)")
@@ -146,15 +148,15 @@ def call(argv=None):
         view3d.write(r, os.path.join(out, f"view_build_{r['build_axis']}.html"), scale=scale, title=head)                      # the same result in 3D: turn it, zoom, cut it open
         if "_modes" in r: import numpy as np; np.savez(os.path.join(out, f"modes_build_{r['build_axis']}.npz"), **r.pop("_modes"))
         json.dump(r.pop("_fields")["blocks"], open(os.path.join(out, f"sensitivity_build_{r['build_axis']}.json"), "w"), indent=1); r["sensitivity"]["file"] = f"sensitivity_build_{r['build_axis']}.json"
-    def again(why, key, **kw):                                               # a second solve of every orientation: said before it starts, and its time goes on the orientation's total
-        log(f"running again {why}: about as long again")
-        for r, r2 in zip(res, C.run(log=lambda *x: None, **kw)):
-            r[key] = X.spread(r, r2); r["total_s"] = round(r["total_s"] + r2["total_s"], 1); log(f"  build {r['build_axis']} took {r['total_s']:.0f} s with both solves")
-    if a.grid_spread: again(f"on a grid {a.grid_spread:g} times coarser (--grid-spread)", "grid_spread", case=dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base=base)   # how far each metric moves is the noise floor for compare
-    if a.grid_shift:                                                         # the same grid size, moved a quarter of a cell: what two designs compared at one h actually share
+    def again(why, key, *runs):                                              # more solves of every orientation: said before they start, and their time goes on the orientation's total
+        log(f"running again {why}: about {'as long again' if len(runs) == 1 else f'{len(runs)} times as long again'}")
+        for r, *rs in zip(res, *[C.run(log=lambda *x: None, **kw) for kw in runs]):
+            r[key] = X.spread(r, *rs); r["total_s"] = round(r["total_s"] + sum(q["total_s"] for q in rs), 1); log(f"  build {r['build_axis']} took {r['total_s']:.0f} s with {'both' if len(runs) == 1 else f'all {len(runs) + 1}'} solves")
+    if a.grid_spread: again(f"on a grid {a.grid_spread:g} times coarser (--grid-spread)", "grid_spread", dict(case=dict(case, h=float(case.get("h", 1.0)) * a.grid_spread), base=base))   # how far each metric moves is the noise floor for compare
+    if a.grid_shift:                                                         # the same grid size in three other places: what two designs compared at one h actually share
         if "parts" in case and any("gcode" in r or r.get("mass_source") == "gcode" for r in res): print("--grid-shift skipped: a sliced assembly cannot move its grid yet. Use --grid-spread.")
         else:
-            again("with the grid moved a quarter cell (--grid-shift)", "grid_shift", case=case, base=base, shift=0.25)
+            again("with the grid moved a quarter, a half and three quarters of a cell (--grid-shift)", "grid_shift", *[dict(case=case, base=base, shift=s) for s in SHIFTS])
             for r in res: r["grid_shift"].pop("h_mm")
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in res:
