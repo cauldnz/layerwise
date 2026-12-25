@@ -1021,3 +1021,46 @@ def test_pictures_are_drawn_with_the_load_pointing_down():
     assert plot._turned([dict(kind="force", force_N=[0, 5, 0]), dict(kind="force", force_N=[0, 0, 100])], 0)       # the largest load decides
     fig, ax = plot.plt.subplots(); plot._fit(ax, [0, 10, 0, 5], True); assert ax.get_xlim() == (10, 0) and ax.get_ylim() == (5, 0)
     plot._fit(ax, [0, 12, 0, 6]); assert ax.get_xlim() == (12, 0); plot.plt.close(fig)                               # a later fit keeps the turn
+
+def test_large_deflection_is_measured_and_said(tmp_path):
+    """Issue 122: a run scales to the failure load as if the part never moved. It now measures how far the part turns, says so
+    past the limit, and tells a sag that is already in doubt from one that is fine at the working load."""
+    from layerwise import case as C
+    run = lambda f, **kw: C.run(_box_case(tmp_path, (80, 10, 10), loads=[dict(force=[0, 0, -f], where=dict(plane=dict(axis="x", at="max")))], **kw), str(tmp_path), log=lambda *a: None)[0]
+    a = run(1.0); per = a["rotation_deg_at_failure"] / a["first_failure_N"]
+    b = run(1.05 * C.TURN / per); assert b["rotation_deg"] == pytest.approx(1.05 * C.TURN, rel=0.02) and "at the applied load" in b["large_deflection"] and "sag" in b["large_deflection"].split(", so ")[1]
+    assert b["rotation_deg_at_failure"] == pytest.approx(b["rotation_deg"] * b["first_failure_N"] / b["applied_load_N"], rel=0.01)
+    assert np.degrees(1.5 * b["sag_mm"] / 80) == pytest.approx(b["rotation_deg"], rel=0.15)                          # an end-loaded cantilever's end turns 1.5 sag / length
+    assert C.large(3, 9.9) is None and C.large(5.2, 13.2).endswith("so the failure load is rough.") and C.large(13, 30).endswith("so sag and failure load are rough.") and C.large(13, 9).endswith("so the sag is rough.")
+
+def test_rotation_sees_a_small_arm_and_not_a_fixture():
+    """The furthest-turning place counts even when it is a sliver of the part, and a fixture's own swing does not."""
+    from layerwise import case as C
+    s = np.zeros((40, 40, 20), int); s[:, :, :14] = 1; s[:4, :4, 14:] = 2; M = fea.Model(s, (0, 0, 0), 1.0, 2, parts=[dict(build=2, mat=materials.material("PETG"), pr=fea.PRINT)] * 2, sym_y=False, log=lambda *a: None)
+    u = np.zeros((M.nn, 3)); m = M.node_body == 1; u[m] = np.cross([0, np.radians(12.0), 0], M.X[m]); assert (M.ebody == 1).mean() < 0.01
+    assert C.turned(M, u.ravel()) == pytest.approx(12.0, rel=1e-6) and C.turned(M, u.ravel(), skip=[1]) == 0
+    M = fea.Model(s > 0, (0, 0, 0), 1.0, 2, sym_y=False, log=lambda *a: None); u = np.zeros((M.nn, 3)); m = M.X[:, 2] > 14; u[m] = np.cross([0, np.radians(12.0), 0], M.X[m] - [0, 0, 14])
+    assert C.turned(M, u.ravel()) > 10                                                                               # the same arm as part of one body
+
+def test_the_large_deflection_limit_against_the_exact_curve():
+    """At the limit the linear answer is within a tenth of the elastica, straight arm or bracket, and the elastica is right."""
+    import importlib.util
+    from layerwise import case as C
+    sp = importlib.util.spec_from_file_location("ld", os.path.join(os.path.dirname(__file__), "..", "validation", "large_deflection_check.py")); ld = importlib.util.module_from_spec(sp); sp.loader.exec_module(ld)
+    assert ld.elastica(1.0, 0)[:2] == pytest.approx(ld.closed_form(1.0), rel=1e-5)
+    for leg in (0, 1, 1.5): assert all(abs(v - 1) < 0.1 for v in ld.off(C.TURN, leg))
+    assert ld.off(30, 1.5)[1] < 0.9 and ld.off(30, 0)[1] > 1.05
+
+def test_compare_notes_large_deflection_and_still_judges():
+    from layerwise import compare
+    a = _res(large_deflection="bends 21 degrees at the applied load.", grid_shift={"sag_mm": 0.01, "first_failure_N": 0.01}); b = _res(sag_mm=0.5 * a["sag_mm"])
+    text = compare.compare([a], [b]); assert "note: A bends 21 degrees" in text and "note: B" not in text and "B is better on sag" in text and "extrapolation" not in text
+
+def test_load_cases_give_one_large_deflection_line(tmp_path, capsys):
+    """Several load cases, one line per orientation: the case that bends most, the others by name."""
+    from layerwise import cli
+    case = _box_case(tmp_path, (80, 10, 10)); where = dict(plane=dict(axis="x", at="max")); case.pop("loads")
+    case["load_cases"] = [dict(name=n, loads=[dict(force=f, where=where)]) for n, f in (("pull", [1, 0, 0]), ("down", [0, 0, -120]), ("up", [0, 0, 100]))]
+    json.dump(case, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(tmp_path / "o"), "--quiet", "--no-slice"]) == 0
+    r = json.load(open(tmp_path / "o" / "results.json"))[0]; out = capsys.readouterr().out
+    assert out.count("WARNING: load case down bends") == 1 and "Also: up." in out and "pull" not in r["large_deflection"] and r["load_cases"]["pull"]["rotation_deg"] < 1

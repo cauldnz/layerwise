@@ -58,9 +58,30 @@ but can't pull it back, and the solver works out which nodes bear on it and whic
 
 A gap that closes breaks the rule. A clip stiffens suddenly when its jaws meet, and its deflection includes
 the travel that closed the gap. The run flags this with `scaling_warning`: solve at each working load then,
-and don't scale reactions or trust the scaled failure load. The warning only knows about gaps. The model also
-doesn't follow large rotations, a hook slipping off a bar or a shelf creeping over time, so a large
-deflection at the scaled load is a reason to doubt it too.
+and don't scale reactions or trust the scaled failure load.
+
+Bending a long way breaks it too. The solver keeps the lever arm and the angle of the load as drawn, and in a part that
+turns as it bends both change. So the run measures how far the part turns and sets `large_deflection` past 10 degrees,
+at the applied load or at the failure load. Rotation is used instead of sag because sag misses a hook that swings
+sideways: by its failure load the bungee hook, printed with z up, has moved 2% of its length along the pull and turned 12 degrees.
+
+The limit comes from the exact curve of a thin bent line, worked out by
+[large_deflection_check.py](../validation/large_deflection_check.py). The table is the true answer over the linear one.
+The leg is the upright of a bracket, clamped at its foot, with the loaded arm at its top.
+
+| The arm's end turns | Straight arm: sag, failure load | Leg as long as the arm | Leg 1.5 times the arm |
+|---:|---:|---:|---:|
+| 5 degrees | 1.00, 1.00 | 1.02, 0.98 | 1.04, 0.96 |
+| 10 degrees | 0.99, 1.01 | 1.03, 0.96 | 1.07, 0.92 |
+| 20 degrees | 0.95, 1.03 | 1.03, 0.93 | 1.11, 0.87 |
+| 30 degrees | 0.90, 1.07 | 1.00, 0.93 | 1.11, 0.84 |
+| 40 degrees | 0.84, 1.13 | 0.95, 0.94 | 1.09, 0.82 |
+
+At 10 degrees the failure load is out by 1 to 8%, less than the 11 to 17% that moving the grid does to a hook. A bracket
+with a leg as long as its arm fails sooner than the linear answer, because the load swings away from the wall as the
+leg leans.
+
+The model doesn't follow a hook slipping off a bar or a shelf creeping over time.
 
 ## How it's checked
 

@@ -74,6 +74,8 @@ for model assumptions. For several loads inspect each subfolder, including the g
   buckling if relevant, and unresolved print settings. If a local limit is below the working load, a
   skipped region may govern, reactions look wrong or deflection is large, investigate before recommending.
   Solve at the actual load for gaps. Never extrapolate through a change in contact.
+- If a run warns that the part bends past 10 degrees (`large_deflection`), pass on which number it calls rough.
+  `compare` still ranks such runs. Stiffen the part before reading much into its absolute load.
 - Compare the same physical setup: material, print settings, slicer, support definition, load location and
   magnitude. Geometry can move between revisions; the fixings and contact patches still need to represent
   the same question. Saved result files are compared as saved and are not proof that the inputs match.

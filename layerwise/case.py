@@ -168,6 +168,28 @@ def spots(M, r, ok, P, h, pct=99.8):
         w = lab[ei, ej, ek] == i + 1; cl.append(dict(at_mm=[round(float(v), 1) for v in M.ec[w].mean(0)], share=round(float(size[i] / max(size.sum(), 1)), 2)))
     return e, round(P / max(float(loc[e]), 1e-12), 1), loc, cl
 
+TURN = 10.0        # degrees a linear model is good to: there it is 1 to 8% off on failure load for the shapes in validation/large_deflection_check.py
+
+def turned(M, u, skip=(), k=2):
+    """How far the part turns, in degrees: the largest rotation (half the curl of the displacement) at any element of a printed
+    part, averaged over a ball two cells in radius so one distorted cell does not set it. Rotation is what a linear solve leaves
+    out: the lever arm and the direction of each force relative to the plastic stay as drawn. Sag over the part's size misses a
+    hook that swings sideways and depends on how much of the part is lever (issue 122)."""
+    G = np.einsum("eia,ib->eab", u.reshape(-1, 3)[M.en], (2 * np.array(fea.OFF) - 1.0) / (4 * M.h)); w = np.stack([G[:, 2, 1] - G[:, 1, 2], G[:, 0, 2] - G[:, 2, 0], G[:, 1, 0] - G[:, 0, 1]], 1) / 2
+    g = np.mgrid[-k:k + 1, -k:k + 1, -k:k + 1]; K = ((g ** 2).sum(0) <= k * k).astype(float); top = 0.0
+    for i in np.setdiff1d(np.unique(M.ebody), list(skip)):                   # each part on its own: two that touch turn separately
+        q = M.ebody == i; at = tuple(a[q] for a in M.eijk); A = np.zeros(M.solid.shape); A[at] = 1; n = ndi.convolve(A, K, mode="constant")[at]; v = []
+        for d in range(3): A[at] = w[q, d]; v.append(ndi.convolve(A, K, mode="constant")[at] / n)
+        top = max(top, float(np.linalg.norm(v, axis=0).max()))
+    return float(np.degrees(top))
+
+def large(now, fail):
+    """The warning for a part that turns `now` degrees at the applied load and `fail` at the first-failure load, or None.
+    Which of the two is past the limit decides which number is in doubt."""
+    if max(now, fail) <= TURN: return None
+    rough = "the failure load is" if now <= TURN else "the sag is" if fail <= TURN else "sag and failure load are"
+    return f"bends {now:.3g} degrees at the applied load, {fail:.3g} by failure. A linear model is good to about {TURN:g}, so {rough} rough."
+
 def print_settings(cp, base=None):
     """The case's (or a part's) slicer settings over the defaults; infill stiffness from its density unless given."""
     pr = dict(base or fea.PRINT); pr.update(cp)
@@ -414,6 +436,8 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
         if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")
+        turn = turned(M, u, fixt); res["rotation_deg"] = round(turn, 2); res["rotation_deg_at_failure"] = round(turn * x, 2)
+        if big := large(res["rotation_deg"], res["rotation_deg_at_failure"]): res["large_deflection"] = big
         if any(gap > 0 for _, _, gap in (M.pairs or [])):
             res["scaling_warning"] = (
                 "Contact includes a gap. Solve at the intended load. Closing a gap changes stiffness, "

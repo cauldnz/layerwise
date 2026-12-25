@@ -403,3 +403,9 @@ removal when that case runs alone and is not once a tip load is run with it.
 **The contact run that used to stall** (issue #36). The shower hook on its glass block, 48,235 elements: the tug case
 now settles in 18 passes and 67 s, and straight down in 47 s. The same case was stopped by hand after 12 minutes
 before the pass loop was changed to stop going round in circles (#56); which change cured it was not isolated.
+
+**How far a linear solve can be trusted to bend** (`large_deflection_check.py`, issue #122). The exact curve of a thin elastic
+line against the linear answer, for a straight arm and for a bracket with a leg 0.5, 1 and 1.5 times its arm. It needs no
+CalculiX. The straight arm agrees with the elliptic integrals to five decimals. At 10 degrees of rotation the true sag is
+0.99 to 1.07 of the linear one and the true failure load 0.92 to 1.01 of it, which is where `large_deflection` is set. The
+table is in [how it works](../docs/how-it-works.md#when-a-result-can-be-scaled).
