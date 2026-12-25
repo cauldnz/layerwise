@@ -87,20 +87,19 @@ cut open. Here's a bungee hook:
 
 ## With an agent
 
-layerwise is made to be driven by a coding agent. Paste this in, with the part and how it's used swapped
-for the real ones:
+layerwise is made to be driven by a coding agent. This prompt runs as it stands, on a shelf bracket in the repo:
 
 ```
 Clone https://github.com/cauldnz/layerwise, read its SKILL.md and install it.
 
-Then test hook.stl. It screws to a wall through its two holes and holds a 2 kg bag near the tip.
-It will be printed in PETG with 3 walls and 15% infill.
+Then test examples/shelf_bracket/shelf_bracket.stl from that repo. It screws to a wall through its two
+holes and carries 10 kg at the outer end of the shelf. It will be printed in PETG with 3 walls and 20% infill.
 
 Show me the picture of where you put the screws and the load before you solve anything.
 Then tell me which way up to print it, where it breaks first, and one change that would make it stronger.
 ```
 
-No part to hand? Ask it to run the L-bracket example and explain the result.
+For another part, attach its STL and change the second paragraph to say how that part is held and loaded.
 
 The setup picture is the step worth insisting on. It's easy to put the load on the underside of a shelf
 by accident.
