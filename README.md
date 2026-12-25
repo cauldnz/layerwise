@@ -1,12 +1,12 @@
 # layerwise
 
 AI-built slop on MakerWorld is a mild annoyance when it's dragons and fidget toys. When it's a shelf bracket, something
-that holds weight over somebody's head, it's more of a worry. I found one listed as "strong" that any engineer would
-look at twice, and its print profile laid it on the plate so the load goes straight across the layer lines, about the
-weakest way you can print a bracket.
+that holds weight over somebody's head, it's more of a worry. One such bracket was listed as "strong", though any engineer would
+look at it twice, and its print profile laid it on the plate so the load goes straight across the layer lines, about the
+weakest way to print a bracket.
 
-If an agent designs a bracket, I'd like it to be able to try it on its side, put a brace on it
-and tell me how much difference either change made. That's what I built layerwise for.
+An agent that designs a bracket should be able to try it on its side, put a brace on it
+and say how much difference either change made. layerwise was built for that.
 It uses the print orientation, walls, skins and infill to estimate how far the part bends and where it might break.
 
 ![The L-bracket standing on one leg. Red is near failure: the layers in the upright leg are being pulled apart.](docs/images/l_bracket_3d.png)
@@ -38,7 +38,7 @@ weaker and stronger layer bonding. On its side they don't move, because the plas
 layers, not between them.
 
 Look at the sag too. Even on its side this little bracket bends 8 mm in the model. That's a lot for a
-calculation that assumes small movements, so I wouldn't lean on the exact figures. Open
+calculation that assumes small movements, so the exact figures deserve little weight. Open
 `examples/l_bracket/results/view_build_y.html` to see where it's working hardest.
 
 `--no-slice` estimates the walls and infill. For a closer look, install Rust, run
@@ -65,7 +65,7 @@ layerwise compare bare/results.json braced/results.json
 | With brace | 23.15 g | 3.7 mm | 253 N |
 
 For another 3.65 g the brace cuts the calculated sag by about three quarters. The unbraced deflection
-is well outside what I'd trust this model to predict accurately. That's the version I'd test first.
+is well outside what this model can be trusted to predict accurately. That's the version to test first.
 
 `compare` also writes the two runs side by side in 3D. Turn one and the other follows:
 
@@ -81,7 +81,7 @@ to lever the bracket off the wall:
 
 The numbered rings are hot spots, the diamond is the weakest small place, and the boxes are where to try
 adding or removing plastic. Every solved run also writes a 3D version you can open in a browser, turn round and
-cut open. Here's one of my bungee hooks:
+cut open. Here's a bungee hook:
 
 ![A bungee hook in the 3D view, with the pull, a hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
 
@@ -98,7 +98,7 @@ It's easy to put the load on the underside of a shelf by accident.
 
 The solver divides the part into small cubes and works out how far their corners move under load.
 That's finite element analysis (FEA). The cubes near the outside usually represent solid walls or skins.
-Most of the ones inside represent infill. Each cube has a print direction, so we can check whether
+Most of the ones inside represent infill. Each cube has a print direction, so the solver can check whether
 the layers are likely to pull apart. The supplied PETG data puts the tensile strength across layers at
 roughly half the strength along them. [How it works](docs/how-it-works.md) explains the assumptions.
 
@@ -106,10 +106,10 @@ roughly half the strength along them. [How it works](docs/how-it-works.md) expla
 
 The sums are right. Given the same mesh of the L-bracket, layerwise and [CalculiX](http://www.calculix.de)
 agree to seven digits. Whether the model is right is another matter. The [validation notes](validation/)
-show how much the setup moves the answer: changing which cells we check near the wall took the shelf
+show how much the setup moves the answer: changing which cells are checked near the wall took the shelf
 bracket from 945 N to 477 N.
 
-I haven't broken a real part against a prediction yet. I'm building a test rig. Until then, use layerwise
+No prediction has been checked against a real part breaking yet. A test rig is being built. Until then, use layerwise
 to compare designs, not to rate them. Sliding the grid a fraction of a cell moved the predicted failure
 load by 11 to 17% on a bungee hook, a tyre lever and a wall hook, so run the first version of a design
 with `--grid-shift` and don't believe a gain smaller than the spread it reports. The model doesn't cover
@@ -118,8 +118,7 @@ in the [screw plate](examples/screw_plate/). Don't use the numbers as load ratin
 
 ## Materials
 
-PETG ships with layer figures from Igor at [MyTechFun](https://www.mytechfun.com), who has tested more filament than
-I'll ever print. His full table is for his [Patreon](https://www.patreon.com/mytechfun) supporters. If you're one,
+PETG ships with layer figures from Igor's tests at [MyTechFun](https://www.mytechfun.com). His full table is for his [Patreon](https://www.patreon.com/mytechfun) supporters. If you're one,
 this loads it on your own machine:
 
 ```sh
@@ -132,7 +131,7 @@ down by how far PETG prints fall short of PETG's own sheet.
 
 ## Examples
 
-[examples/](examples/) has fourteen parts: two brackets and a screw plate made for this repo, two of my hooks
-and my carabiner from MakerWorld, and eight of other people's MakerWorld models. The
+[examples/](examples/) has fourteen parts: two brackets and a screw plate made for this repo, two hooks
+and a carabiner by the author from MakerWorld, and eight MakerWorld models by other designers. The
 [examples README](examples/README.md) gives each one's source and licence. The MIT licence covers the code.
 The models keep their own.
