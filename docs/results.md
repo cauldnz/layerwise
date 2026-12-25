@@ -32,6 +32,14 @@
   `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
 - `heat_warning`: only when the case gives `service_temp_C` and it is within 10 C of the material's heat limit, above
   it, or there is no limit to check it against.
+- `rotation_deg` and `rotation_deg_at_failure`: the furthest any place in the printed part turns, at the applied load and
+  scaled to the first-failure load. A fixture doesn't count. Each figure is averaged over a ball two cells in radius.
+- `large_deflection`: present when either of those is past 20 degrees, with a sentence saying which number is rough.
+  Past the limit at the applied load, the sag is rough, and so is a failure load at or above it. Past it only at the
+  failure load, the sag stands and the failure load is rough. With `load_cases` it names the case that bends most. The run prints it under the summary line.
+  `compare` repeats it as a note and keeps its verdicts: a frame shaped like the strut bracket is 7% out at 40 degrees,
+  and the brace adds 38%.
+  [How it works](how-it-works.md#when-a-result-can-be-scaled) has the figures behind the limit.
 - `strength.median.first_failure_N` is an estimate based on the checked cells. The solver takes
   the 99.8th percentile of positive failure indices separately for in-layer and between-layer failure.
   It divides the applied load by the larger percentile. `worst_element_N` uses the highest individual

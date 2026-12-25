@@ -55,11 +55,12 @@ python examples/l_bracket/make_stl.py
 layerwise run examples/l_bracket/case.json --no-slice
 ```
 
-That hangs 100 N, about 10 kg, from the shelf hole of a 60 mm bracket and prints one line for each way up:
+That hangs 100 N, about 10 kg, from the shelf hole of a 60 mm bracket and prints a result for each way up:
 
 ```
 build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 111.5 N (89.7-126.5), between layers, 6.8 N/g, sag 10.2209 mm at 100.0 N
 build y: 18.87 g, first failure 224.6 N (224.6-224.6), in-layer, 11.9 N/g, sag 8.0491 mm at 100.0 N
+  WARNING: bends 13.4 degrees at the applied load, 30.1 by failure. A linear model is good to about 20, so the failure load is rough.
 build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 100.6 N (81.0-114.1), between layers, 6.1 N/g, sag 9.8792 mm at 100.0 N
 ```
 
