@@ -20,11 +20,15 @@ run uses G-code. Otherwise it estimates walls and infill. Check the log and use 
 
 ## Set up and check the model
 
-1. Run `layerwise inspect part.stl`. Check units (mm), bounds, holes and the labelled views. Use the
-   coordinates it reports. Check hook slots and bends against the CAD if the profile is missing or ambiguous.
+1. Run `layerwise inspect part.stl`. Check bounds, holes and the labelled views against a known dimension
+   in the source CAD. STL has no unit metadata: layerwise treats its coordinates as millimetres, so the
+   number can look plausible in the wrong units. Use the coordinates the inspector reports. Check hook
+   slots and bends against the CAD if the profile is missing or ambiguous.
 2. Write `case.json` beside the mesh. Set `h` small enough for at least six cells across the thinnest
-   load-bearing section. A gap narrower than a cell can disappear. Use `"build_axis": "all"` to compare
-   x, y and z up if orientation is open. Forces are totals in newtons, in mesh coordinates.
+   load-bearing section. `suggested_h` is based on the overall size and is only a starting point; it does
+   not measure a local hook throat, root or bend. A gap narrower than a cell can disappear or remain,
+   depending on where the grid lands. Use `"build_axis": "all"` to compare x, y and z up if orientation is
+   open. Forces are totals in newtons, in mesh coordinates.
 
 For example, with a wall at maximum x and a downward load along negative z, this is a complete case
 for the generated `examples/l_bracket/l_bracket.stl`. The named case loads the top face across a band
@@ -40,11 +44,16 @@ centred 42 mm from the wall. The shipped case instead loads a patch around the h
 
 - Choose a [named case](docs/case-file.md#named-load-cases) and check its [limitations](docs/load-cases.md).
   Read [case-file.md](docs/case-file.md) for manual selectors, 3MF, G-code, assemblies, contact, springs,
-  prescribed motion, buckling, modes, multiple loads, `keep` regions or slicer modifiers.
+  prescribed motion, buckling, modes, multiple loads, `keep` regions or slicer modifiers. Named cases place loads by bounds,
+  not from the real contact area. `wall_hook`, for example, defaults to 100 N in a band two thirds of the
+  way from the wall. Give `at` when the cord, strap or object bears elsewhere. `"fixing": "face"` bonds
+  the whole face; do not use it as a shortcut for screws.
 - Check `layerwise materials show PETG` (substitute the user's filament). Read [materials.md](docs/materials.md)
   for overrides, sources and workbook imports. Report when adhesion is estimated from datasheets.
 - Run `layerwise expand case.json`, then `layerwise run case.json --dry-run`. Inspect the group bounds
-  and `results/setup.png` (one per load case). Correct any misplaced support or load before solving.
+  and `results/setup.png` (one per load case). A dry run checks placement for the first build orientation
+  only: it does not slice, solve, check contact or prove the model is held. Correct any misplaced support
+  or load before solving.
 
 ## Run and decide
 
@@ -63,6 +72,9 @@ for model assumptions. For several loads inspect each subfolder, including the g
   buckling if relevant, and unresolved print settings. If a local limit is below the working load, a
   skipped region may govern, reactions look wrong or deflection is large, investigate before recommending.
   Solve at the actual load for gaps. Never extrapolate through a change in contact.
+- Compare the same physical setup: material, print settings, slicer, support definition, load location and
+  magnitude. Geometry can move between revisions; the fixings and contact patches still need to represent
+  the same question. Saved result files are compared as saved and are not proof that the inputs match.
 - Try rotating a part failing between layers. For in-layer failure, try thickening the section or shortening
   the lever. A slicer modifier (more walls, solid infill) round a hot spot is often cheaper than
   changing the shape: see `modifiers` in case-file.md. Use the sensitivity map to choose one change. Recheck placement and rerun at the same `h`.
@@ -72,6 +84,9 @@ for model assumptions. For several loads inspect each subfolder, including the g
   Quote `first_failure_N` with the p25 and p75 adhesion scenarios. Include fixing reactions at the working
   load, any trade-offs and the interactive `view_build_<axis>.html` when useful.
 
-The model hasn't been validated against breaking prints. It omits fatigue, creep, impact, heat and print
-defects. A fixed patch at a screw hole skips the plastic round it, so pull-through is only checked when the screw is
-its own part in contact with the plate (examples/screw_plate). Never give a safe load rating. Recommend physical testing where failure could hurt someone.
+`first_failure_N` is a 99.8th-percentile screening result, not the load at the literal first failed cell.
+It comes from linear Hex8 analysis and is sensitive to grid origin, thin members, sharp corners and the
+contact patch. The model hasn't been validated against breaking prints. It omits fatigue, creep, impact,
+heat and print defects. A fixed patch at a screw hole skips the plastic round it, so pull-through is only
+checked when the screw is its own part in contact with the plate (`examples/screw_plate`). Never give a
+safe load rating. Recommend physical testing where failure could hurt someone.

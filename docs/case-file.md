@@ -28,7 +28,9 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   listing can differ, so check). Infill is modelled by density only, not pattern.
 - `h`: grid size in mm. Use at least 6 across the thinnest loaded member. The numbers move a few percent either way
   with grid size, and not always downwards as the grid gets finer, so compare designs at the same `h`.
-  Use `--grid-shift` to check grid placement and `--grid-spread` to check grid size. One solve takes about a second per 13,000
+  The model uses linear Hex8 elements. Keep several cells through a member in bending; one or two cells can
+  lock or give a misleadingly stiff answer, especially in a thin wall. Use `--grid-shift` to check grid placement
+  and `--grid-spread` to check grid size. One solve takes about a second per 13,000
   elements with the core on two threads, and per 850 without it.
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
@@ -93,10 +95,11 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   figures. It is a fixture unless the part says `"fixture": false`. With that and `"strength"` (MPa) in the dict, its
   largest principal tension is checked against that and shows as `in-layer`.
 - **A gap that can close** (a clip, a slot): `"contact": {"reach": 2.0}` pairs faces up to 2 mm apart, in one part or
-  between parts. Gaps thinner than one grid cell are not seen inside one part: the grid fuses them. Between two parts
+  between parts. Gaps near one grid cell wide may be missed or retained inside one part, depending on grid placement.
+  Between two parts
   placed with their real clearance (a hook on a panel with 0.3 mm a side), give a `reach` of at least one grid cell:
   the run warns when it is smaller, because then only faces already touching are paired.
-- **Slicing (the default)**: with the Rust core and a slicer, a normal run slices the part for each build axis with the `print`
+- **Slicing (the default when all prerequisites are present)**: with the Rust core and a slicer, a normal run slices the part for each build axis with the `print`
   settings and uses its G-code in place of the wall and infill estimate, to estimate the shell distribution and infill density.
   `"slice": false` in the case, or `layerwise run --no-slice`, uses the estimate instead: quicker, and the same on any
   machine. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill, so walls thinner than a

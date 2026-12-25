@@ -6,7 +6,7 @@ A `load_case` block in a case file stands for the supports and loads of a common
 ## What people print
 
 MakerWorld search, sorted by downloads, 20 December 2026. "10th" is the download count of the tenth most downloaded
-result, a rough measure of how deep the demand runs. Search matches loosely (the top "handle" is a scraper grip), so
+result, a rough sense of interest. Search matches loosely (the top "handle" is a scraper grip), so
 read these as orders of magnitude.
 
 | Search | 10th | | Search | 10th |
@@ -26,8 +26,8 @@ read these as orders of magnitude.
 Ten came from the search above. The two hooks, `j_hook` and `over_edge_hook`, were added later: hooks are common, and
 the supports for a hook are fiddly to write by hand.
 
-Each is something the solver can already do: a static load, screws held, a wall that pushes but cannot pull, and
-buckling. Contact between parts and gaps that close are set in the case's `contact` block as before and work with any
+These cases use existing solver features: static loads, held screws, walls that push but cannot pull, and
+buckling. Contact between parts and gaps that close are set in the case's `contact` block and work with any
 load case.
 
 | `type` | Stands for | Held | Loaded |

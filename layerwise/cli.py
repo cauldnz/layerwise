@@ -8,7 +8,6 @@ def each_case(case, base, absolute=False):
     from . import case as C, library
     for i, lc in enumerate(case["load_cases"]):
         nm = str(lc.get("name", f"case {i + 1}")); sub = {k: v for k, v in case.items() if k != "load_cases"}; sub.update({k: v for k, v in lc.items() if k != "name"})
-        if "load_case" in lc: sub.pop("supports", None) if "supports" not in lc else None; sub.pop("loads", None) if "loads" not in lc else None
         sub = C.tidy(library.expand(C.tidy(sub, base), base), base)
         for q in ([sub] + sub.get("parts", [])) if absolute else []:
             if "mesh" in q: q["mesh"] = os.path.abspath(os.path.join(base, q["mesh"]))

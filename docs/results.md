@@ -5,9 +5,10 @@
 - `print_time_min` and `support_mass_g` (sliced runs only): the slicer's own print time and the plastic it put into
   supports. The time is for the slicer's default speeds, not a particular printer's, so use it to compare
   orientations and designs. `compare` lists both.
-- `needs_supports`: on a sliced run, true when the slicer's supports weigh 5% of the part or more
+- `needs_supports`: on a sliced run, true when the slicer's supports weigh at least 5% of the part,
+  with a 0.02 g minimum
   (`needs_supports_from: slicer`). Unsliced, from `overhang_area_mm2`, read off the
-  grid: anything with nothing under it within 45 degrees, less spans up to `bridge_mm` (default 10) that have
+  grid: anything with nothing below it or in the eight neighbouring columns, less spans up to `bridge_mm` (default 10) that have
   plastic at both ends. 5 mm2 or more sets the flag. The part is always simulated without supports. It is a flag,
   not a support plan, and it cannot see an overhang smaller than a grid cell. On nine example parts in three
   orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
@@ -17,7 +18,9 @@
   cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
   sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
   the cases.
-- `first_failure_N` and `governs`: the headline pair, copied from `strength.median`.
+- `first_failure_N` and `governs`: the headline pair, copied from `strength.median`. This is a percentile
+  screening load, not a guarantee that every cell remains below its limit or a load at the literal first
+  failed cell.
 - `sag_mm` is the mean absolute displacement of loaded nodes along the resultant load direction
   at `applied_load_N`. Compare at the same working load.
 - `modifiers`: each modifier's name, the parts it covers, its print settings, how many cells it covers, and whether
@@ -96,11 +99,11 @@ diamond marks `weakest_spot_at_mm`. Boxes tagged `add` are where to add plastic,
 Check the red is where the part is thin or the layers are being pulled apart, not at a support.
 
 **`view_build_<axis>.html`** is the same result in 3D, in one HTML file. Drag to turn it, pinch
-or scroll to zoom, and use the slider to cut it open along x, y or z. It carries the same marks, with each support's
-force at the first-failure load. Give it to the user when they want to look for themselves.
+or scroll to zoom, and use the slider to cut it open along x, y or z. It carries the same marks, including
+`keep` regions, with each support's force at the first-failure load. Share it when someone wants to inspect the result.
 
 ## When a run stops
 
-A key the case file does not know, a value it cannot use, or a mesh that is not there stops the run with one line on
+A key the case, selector or material dict does not know, a value it cannot use, or a mesh that is not there stops the run with one line on
 stderr starting `layerwise:`, saying which field, what it got and what it takes, and exit code 1. `--debug` adds the
 Python traceback. A second run into the same results folder overwrites the first.

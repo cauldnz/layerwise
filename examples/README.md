@@ -58,8 +58,8 @@ included here by the designer. They are NOT covered by this repo's MIT licence: 
 has a `LICENCE.txt` saying so, and each STL carries the credit in its header. Each mesh is the design's own
 export, reduced to 24,000 triangles (volumes 11.26 and 12.42 cm3, unchanged to 0.001%).
 
-The simulation results below are our predictions for our own load cases. They are not the designers' claims and not
-load ratings. Every figure is from a sliced run (Bambu Studio 2.9.2, the default when a slicer is installed), with the
+These are our simulations, not the designers' results or load ratings. Every figure is from a sliced run
+(Bambu Studio 2.9.2, with the Rust core and slicer available), with the
 wall and infill estimate (`--no-slice`) in brackets.
 
 | Case | Setup | Predicted first failure |

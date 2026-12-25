@@ -266,6 +266,15 @@ def test_load_case_matches_the_hand_written_one():
     ex = library.expand(dict(cs, load_case=dict(type="shelf_bracket", wall="x max", down="-z", at=18)), here)
     assert [s["where"] for s in ex["supports"]] == [s["where"] for s in hand] and ex["loads"][0]["force"] == [0, 0, -100] and "load_case" not in ex
 
+def test_load_case_entries_inherit_top_level_supports_and_loads(tmp_path):
+    from layerwise import cli
+    base_support = dict(name="base hold", type="fixed", where=dict(plane=dict(axis="x", at="min")))
+    base_load = dict(name="base load", force=[1, 0, 0], where=dict(plane=dict(axis="x", at="max")))
+    case = dict(_block(tmp_path), supports=[base_support], loads=[base_load],
+                load_cases=[dict(name="named", load_case=dict(type="tension_link", force=40))])
+    _, expanded = next(cli.each_case(case, str(tmp_path)))
+    assert expanded["supports"][-1] == base_support and expanded["loads"][-1] == base_load
+
 @pytest.mark.parametrize("lc", [dict(type="shelf_bracket", wall="z min", down="-y"), dict(type="wall_hook", wall="z min", down="-y", at=12), dict(type="cantilever_arm", wall="z min", down="+x", **{"from": 12}),
                                 dict(type="pull_handle", base="z min"), dict(type="tension_link"), dict(type="clip", mouth="x max", opens="z", action="close"), dict(type="foot", floor="y min"),
                                 dict(type="lug", base="z max", pin="y", pull="-z"), dict(type="lever", pivot="z"), dict(type="lever", pivot="y", held="x min", push="-z"), dict(type="beam", down="-z")])
@@ -748,6 +757,12 @@ def test_3d_view_page_holds_every_element(tmp_path):
     assert [g["kind"] for g in d["groups"]].count("force") == 1 and d["up"] in (-3, -2, -1, 1, 2, 3)
     assert [q["at"] for q in d["hot"]] == [q["at_mm"] for q in res["hot_spots"]] and [q["n"] for q in d["hot"]] == list(range(1, len(d["hot"]) + 1)) and d["weak"]["at"] == res["weakest_spot_at_mm"]   # issue 67: every hot spot, numbered as in results.json
 
+def test_3d_view_includes_keep_regions(tmp_path):
+    from layerwise import case as C, view3d
+    case = _box_case(tmp_path, keep=[dict(box=dict(min=[8, 3, 3], max=[12, 7, 7]))])
+    result = C.run(case, str(tmp_path), log=lambda *a: None)[0]
+    assert [q["kind"] for q in view3d.payload(result)["groups"]].count("keep") == 1
+
 def test_labels_keep_off_hot_spots_and_panels_fit():
     """Issues 67 and 68: a force's label goes outside the part on a leader that misses the hot spots, its arrow stops short
     of one, and the panel is the part, the arrows and the labels, not a third of the picture."""
@@ -771,6 +786,17 @@ def test_plastic_that_lifted_off_a_wall_is_checked():
     new = C.run(c, base, log=lambda *x: None)[0]; old = C.run(dict(c, exclude_bearing_only=False), base, log=lambda *x: None)[0]
     assert new["elements_checked"] > old["elements_checked"] and new["first_failure_N"] < 0.8 * old["first_failure_N"]
     assert C.run(dict(c, exclude_bearing_only=True), base, log=lambda *x: None)[0]["first_failure_N"] == new["first_failure_N"]
+
+def test_push_only_support_can_opt_out_of_exclusion():
+    from layerwise import case as C
+    base = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket")
+    if not os.path.exists(os.path.join(base, "l_bracket.stl")): pytest.skip("example mesh not generated")
+    c = json.load(open(os.path.join(base, "case.json"))); c.update(h=1.0, build_axis="z")
+    checked = C.run(c, base, log=lambda *a: None)[0]["elements_checked"]
+    wall = next(q for q in c["supports"] if q["type"] == "push_only")
+    wall["exclude"] = False
+    result = C.run(c, base, log=lambda *a: None)[0]
+    assert result["elements_checked"] > checked
 
 def test_weakest_spot_sees_a_notch_the_headline_cannot(tmp_path):
     """Issue 74: a notch a few cells across is too small to move the 99.8th percentile, but it sets the weakest spot."""
@@ -798,6 +824,17 @@ def test_a_material_dict_takes_density_in_g_per_cm3(tmp_path):
     assert new["material_source"] == "the case's own figures" and fea.resolve_material(dict(OWN, rho=1.25))["rho"] == pytest.approx(1.25e-3)
     show = materials.describe(materials.material("PETG")); row = lambda k: next(x.split()[1:3] for x in show.splitlines() if x.split()[0] == k)
     assert row("rho") == ["1.25", "g/cm3"] and row("Xt") == ["48", "MPa"] and materials.material("PETG")["rho"] == 1.25e-3           # shown in the case file's unit, kept in the solver's
+
+@pytest.mark.parametrize("material, says", [
+    (dict(OWN, rho=1.25, rhy="typo"), "unknown key.*rhy"),
+    (dict(OWN, rho=1.25, source="not internally resolved", typo=1), "unknown key.*source.*typo"),
+    (dict(OWN, rho=1.25, family="PETG", level="median", anchor="test", source="test", provenance={}, warnings=[]), "copied resolved-material.*g/mm3"),
+    ({k: v for k, v in dict(materials.material("PETG"), rho=0.00125).items() if k != "Xt"}, "resolved-material dict lacks.*Xt"),
+    (dict(isotropic=True, E=1000, nu=0.3, rho=1.2, strengh=10), "unknown key.*strengh"),
+])
+def test_custom_material_unknown_keys_stop(tmp_path, material, says):
+    from layerwise import case as C
+    with pytest.raises(ValueError, match=says): C.run(_box_case(tmp_path, material=material), str(tmp_path), log=lambda *a: None)
 
 def test_base_overrides_figures_of_a_family(tmp_path):
     """Issue #78: a datasheet gives two or three figures; the rest come from the family named in "base"."""

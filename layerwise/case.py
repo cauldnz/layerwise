@@ -289,7 +289,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
         if 0 < float(ct.get("reach", 0)) < h: log(f"  WARNING: contact reach {float(ct['reach']):g} mm is under one {h:g} mm grid cell. Gaps are counted in whole cells, so only faces already touching are paired and a real gap will never close. Use a reach of at least {h:g}.")
-        fixed = []; contact = None; planes = []; marks = np.zeros(M.nn, bool); pmarks = np.zeros(M.nn, bool); bearing_only = bool(case.get("exclude_bearing_only", True)); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
+        fixed = []; contact = None; planes = []; bearing_marks = []; marks = np.zeros(M.nn, bool); pmarks = np.zeros(M.nn, bool); bearing_only = bool(case.get("exclude_bearing_only", True)); groups = []; spring = np.zeros(nd); ubar = np.zeros(nd); moved = []; shown = []
         for s in case["supports"]:
             m = select(M, s["where"]); marks |= m & (s["type"] != "push_only" or not bearing_only) & bool(s.get("exclude", True))
             if not m.any(): raise ValueError(f"support selects no nodes: {s}")
@@ -299,6 +299,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                 if p is None: raise ValueError(f"push-only support {s.get('name', '')!r} needs a plane in its where, on its own or in its all-list, to know which way it pushes")
                 a = AX[p["axis"]]; sgn = {"-": -1.0, "+": 1.0}[s["pushes"][0]] if "pushes" in s else (-1.0 if p.get("at", "max") == "max" else 1.0)
                 cd = 3 * np.nonzero(m)[0] + a; planes.append((cd, np.full(len(cd), sgn))); groups.append((s.get("name", "push_only" if len(planes) == 1 else f"push_only {len(planes)}"), [cd], p["axis"]))
+                if s.get("exclude", True): bearing_marks.append(cd)
                 cd, first = np.unique(np.concatenate([q[0] for q in planes]), return_index=True); contact = (cd, np.concatenate([q[1] for q in planes])[first], cd[:0])    # any number of planes, each pushing its own way
                 shown.append(placement(M, m, dict(name=groups[-1][0], kind="push_only", pushes=("+" if sgn > 0 else "-") + p["axis"])))
             elif s["type"] == "spring":                                      # k: N/mm to ground per axis, shared equally between the nodes
@@ -349,7 +350,9 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         # What is left out of the strength check (issue 43). Beside a fixed patch or a load: everything within exclude_radius, since a rigid patch
         # makes the stress there unreal. Beside a push-only support: only the one layer of elements touching nodes that ended up bearing. Where the
         # part has lifted off (the back of a bracket above its screw) the plastic is checked: that is where a screwed bracket starts to go.
-        if contact is not None and bearing_only: pmarks[contact[0][M.act[contact[0]]] // 3] = True
+        if contact is not None and bearing_only:
+            active = contact[0][M.act[contact[0]]]
+            for dofs in bearing_marks: pmarks[dofs[np.isin(dofs, active)] // 3] = True
         ex = float(case.get("exclude_radius", 2.5)); near = cKDTree(M.X[marks | lm]).query(M.ec, distance_upper_bound=ex)[0] < np.inf
         if pmarks.any(): near |= cKDTree(M.X[pmarks]).query(M.ec, distance_upper_bound=h)[0] < np.inf
         fixt = [i for i, q in enumerate(own) if q.get("fixture", bool(M.parts[i]["mat"].get("isotropic")))]             # there to load or hold the printed parts, not being designed

@@ -17,7 +17,7 @@ def payload(res, scale=1.0, title=""):
     raw = b"".join([np.ascontiguousarray(ijk[:, a]).tobytes() for a in range(3)] + [q8(f["fi_in"]).tobytes(), q8(f["fi_il"]).tobytes(), np.asarray(f["ok"]).astype(np.uint8).tobytes()])
     react = res.get("reactions_N", {}); gs = []
     for q, c in zip(groups, plot.colours(groups)):
-        if q["kind"] in ("keep", "modifier"): continue
+        if q["kind"] == "modifier": continue
         X = np.asarray(q["_at"], float); v, label = plot._vector(q); n = float(np.linalg.norm(v)) if v is not None else 0.0
         r = float(np.linalg.norm(react[q["name"]])) * scale if q["name"] in react and q["kind"] != "force" else None
         gs.append(dict(text=plot._describe(q, r), colour=c, kind=q["kind"], pts=np.round(X[::max(1, len(X) // 400)], 2).tolist(), at=np.round(X.mean(0), 2).tolist(),
