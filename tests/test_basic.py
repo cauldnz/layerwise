@@ -998,3 +998,16 @@ def test_sideways_tie_does_not_grow_with_a_stiff_fixture(tmp_path):
     a, b = run(2e5), run(2e6)
     assert a["reactions_N"]["balance_check"] == pytest.approx([0, 0, 0], abs=0.05) and a["reactions_N"]["stop"][0] == pytest.approx(20, abs=0.5)
     assert b["sag_mm"] == pytest.approx(a["sag_mm"], rel=0.02) and b["reactions_N"]["stop"][0] == pytest.approx(a["reactions_N"]["stop"][0], abs=0.2)
+
+def test_compare_writes_the_two_runs_side_by_side(tmp_path, capsys):
+    """Issue 97: compare also writes one page per shared orientation holding both runs' 3D views, and says so when a view is missing."""
+    from layerwise import cli
+    for n, f in (("a", -10), ("b", -12)):
+        d = tmp_path / n; d.mkdir(); json.dump(_box_case(d, loads=[dict(force=[0, 0, f], where=dict(plane=dict(axis="x", at="max")))]), open(d / "case.json", "w"))
+        assert cli.main(["run", str(d / "case.json"), "--out", str(d / "out"), "--quiet", "--no-summary", "--no-slice"]) == 0
+    capsys.readouterr(); assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side")]) == 0
+    page = (tmp_path / "side" / "compare_build_z.html").read_text(); out = capsys.readouterr().out
+    assert "compare_build_z.html" in out and page.count("10 N applied") == 1 and page.count("12 N applied") == 1 and "first failure, N" in page and "/*DATA*/null" not in page
+    (tmp_path / "a" / "out" / "view_build_z.html").unlink()
+    assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side2")]) == 0
+    assert "No side-by-side view, build z" in capsys.readouterr().out and not (tmp_path / "side2").exists()

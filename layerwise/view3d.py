@@ -9,6 +9,7 @@ import numpy as np
 from . import plot
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "view3d.html")
+COMPARE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare3d.html")
 
 def payload(res, scale=1.0, title=""):
     f = res["_fields"]; ec = np.asarray(f["ec"], float); h = float(res["grid_mm"]); S = f.get("setup") or {}; groups = S.get("groups", [])
@@ -34,4 +35,11 @@ def payload(res, scale=1.0, title=""):
 def write(res, path, scale=1.0, title=""):
     """Write the page for one result (as returned by case.run, with its _fields still on it)."""
     html = open(TEMPLATE, encoding="utf-8").read().replace("/*DATA*/null", json.dumps(payload(res, scale, title)).replace("</", "<\\/"))
+    open(path, "w", encoding="utf-8").write(html); return path
+
+def compare(a, b, path, title="", text=""):
+    """Two saved view pages side by side in one page, with one camera: turn, zoom, recolour or cut either and the other follows.
+    a, b: paths of the view_build_<axis>.html a run wrote. text: the compare table, shown above them."""
+    data = dict(title=title or "A against B", text=text, A=open(a, encoding="utf-8").read(), B=open(b, encoding="utf-8").read())
+    html = open(COMPARE, encoding="utf-8").read().replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/"))
     open(path, "w", encoding="utf-8").write(html); return path
