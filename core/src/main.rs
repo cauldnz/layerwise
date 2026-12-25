@@ -323,7 +323,7 @@ fn vcycle(levels: &mut [Level], coarse: &Dense, o: &Opts) {
 }
 
 /// The problem-file tag this build reads. `layerwise-core --version` prints it, so the Python side can tell an old build.
-const FORMAT: &str = "LWS4";
+const FORMAT: &str = "LWS5";
 struct Problem { hold_all: bool, n: [usize; 3], nclass: usize, tol: f64, sign: f64, h: f64, penalty: f64, tangent: f64, maxit: usize, threads: usize, mode: usize, nmodes: usize, max_levels: usize,
     class: Vec<u8>, ke: Vec<f64>, dmat: Vec<f64>, fixed: Vec<u8>, f: Vec<f64>, cand: Vec<usize>, cand_sign: Vec<f64>, pairs: Vec<(usize, usize, f64)>, x0: Vec<f64>, ubar: Vec<f64>, spring: Vec<f64>, mass: Vec<f64> }
 
@@ -623,12 +623,19 @@ fn main() {
     }
     let eig_s = te.elapsed().as_secs_f64();
 
-    // back to the caller's grid: u, support force R = K u - F, the push-only dofs left in contact, first buckling mode, which pairs are closed, mode shapes
+    // back to the caller's grid: u, support force R = K u - F, the push-only dofs left in contact, first buckling mode, which pairs are closed, each pair's force on its first node, mode shapes
     let din = gin.ndof(); let mut out = Vec::with_capacity(25 * din);
     let mut back = |v: &dyn Fn(usize) -> Vec<u8>| { for q in 0..din { out.extend_from_slice(&v(remap(q))); } };
     back(&|q| ut[q].to_le_bytes().to_vec()); back(&|q| r_full[q].to_le_bytes().to_vec()); back(&|q| vec![act[q] as u8]);
     if !mode1.is_empty() { back(&|q| mode1[q].to_le_bytes().to_vec()); }
     out.extend(closed.iter().map(|&c| c as u8));
+    // the force each closed pair puts on its first node (its second gets the opposite): the multiplier along the pair's axis, and the sideways tie
+    // of a touching pair. The caller takes these off K u - F to get what the supports alone carry (issues 91 and 92).
+    let free = |q: usize| if fixed[q] == 0.0 && !act[q] { u[q] } else { 0.0 };
+    for (i, q) in pairs.iter().enumerate() { let mut v = [0f64; 3];
+        if closed[i] { v[q.0 % 3] = -lam[i];
+            if q.2 <= 1e-9 && p.tangent > 0.0 { for d in 0..3 { if d != q.0 % 3 { let (a, b) = (q.0 - q.0 % 3 + d, q.1 - q.1 % 3 + d); v[d] = -p.penalty * p.tangent * (free(a) - free(b)); } } } }
+        for d in 0..3 { out.extend_from_slice(&v[d].to_le_bytes()); } }
     for s in &shapes { for q in 0..din { out.extend_from_slice(&s[remap(q)].to_le_bytes()); } }
     std::fs::write(&args[2], out).expect("cannot write solution file");
     let lv: Vec<String> = dims.iter().map(|d| format!("[{}, {}, {}]", d[0], d[1], d[2])).collect();

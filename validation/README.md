@@ -216,6 +216,11 @@ digits; an even spring bed in series with the bar gives the series stiffness to 
 is its stress over its strength; 7 kg on the bar's end rings at sqrt(k / (m + bar / 3)) / 2 pi within 1% (103.1 against
 104.2 Hz, the mass being shared equally between nodes, not by area).
 
+Reactions leave out the forces between parts (issues 91 and 92): a block stuck to a glass block held on every node, pressed with 100 N and
+pushed sideways with 30 N, returns both at the glass to 0.1 N. The sideways tie of a sliding pair is a thousandth of the softer part's
+stiffness, so the L-bracket on a screw as its own part gives 217.4, 216.5 and 216.4 N with the screw at 20, 200 and 2000 GPa; tied by the
+stiffer part it gave 217.7 and 219.6 N and did not settle at 2000 GPa.
+
 Not yet checked against CalculiX: a gap closing within one part (tested only against the gap size), the sideways
 tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.

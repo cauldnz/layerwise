@@ -80,7 +80,7 @@ def resolve_material(mat=None, log=None):
     return _materials.Material(mat, source="the case's own figures")
 
 
-FORMAT = "LWS4"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
+FORMAT = "LWS5"                # the problem-file tag this package writes; `layerwise-core --version` prints the one it reads
 _core_checked = {}
 
 def core_check(exe):
@@ -289,12 +289,16 @@ class Model:
         pr_ = np.zeros(len(pairs), dtype=[("a", "<u8"), ("b", "<u8"), ("g", "<f8")])
         if pairs: pa = np.array(pairs); pr_["a"] = dmap[pa[:, 0].astype(int)]; pr_["b"] = dmap[pa[:, 1].astype(int)]; pr_["g"] = pa[:, 2]
         pen = float(os.environ.get("LAYERWISE_PENALTY", 2.0)) * float(max(K.diagonal().max() for K in self.Kc))
+        # the sideways tie of a touching pair is a small share of the softest part's stiffness, not of the penalty: a steel screw would otherwise
+        # tie a plastic part sideways 80 times harder than another plastic part does (issue 92)
+        kd = self.Kc.reshape(len(self.Kc), -1).max(1); soft = min(float(kd[self.ecls[self.ebody == b]].max()) for b in range(nb)) if nb > 1 else float(kd.max())
+        tangent = getattr(self, "tangent", 1e-3); tangent = tangent if tangent >= 1.0 else tangent * soft / float(kd.max())
         fx = np.zeros(nfull, np.uint8); fx[dmap[np.asarray(fixed, int)]] = 1; Ff = np.zeros(nfull); Ff[dmap] = F
         cand = dmap[contact[0]].astype("<u8") if contact is not None else np.zeros(0, "<u8"); csgn = np.broadcast_to(np.asarray(contact[1], float), cand.shape).astype("<f8") if contact is not None else np.zeros(0, "<f8"); sgn = 0.0
         with tempfile.TemporaryDirectory() as d:
             pin, pout = os.path.join(d, "problem.bin"), os.path.join(d, "solution.bin")
             with open(pin, "wb") as f:
-                f.write(FORMAT.encode() + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None) | start_held, len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, getattr(self, "tangent", 1e-3)], "<f8").tobytes())
+                f.write(FORMAT.encode() + np.array([n[0], n[1], n[2], len(ke), len(cand), 1500, 0, sum(1 << i for i, a in enumerate(extras) if a is not None) | start_held, len(pairs), (1 if buckle else 0) | nm << 8, buckle, levels], "<u4").tobytes() + np.array([tol, sgn, self.h, pen, tangent], "<f8").tobytes())
                 f.write(cls.tobytes()); f.write(ke.astype("<f8").tobytes()); f.write(dm.astype("<f8").tobytes()); f.write(fx.tobytes()); f.write(Ff.astype("<f8").tobytes()); f.write(cand.tobytes()); f.write(csgn.tobytes()); f.write(pr_.tobytes())
                 for a in extras:
                     if a is not None: v = np.zeros(nfull); v[dmap] = a; f.write(v.tobytes())
@@ -304,10 +308,15 @@ class Model:
         info = json.loads(run.stdout); u = raw[:8 * nfull].view("<f8")[dmap].copy(); R = raw[8 * nfull:16 * nfull].view("<f8")[dmap].copy(); act = raw[16 * nfull:17 * nfull][dmap].astype(bool); o = 17 * nfull
         if buckle: self.mode = raw[o:o + 8 * nfull].view("<f8")[dmap].copy(); o += 8 * nfull; self.buckling_factors = [f for f in info["buckling"]]; self._bk = u
         self.closed = raw[o:o + len(pairs)].astype(bool); o += len(pairs)
+        self.C = np.zeros(len(u))                                             # contact force on each dof, from the closed pairs (the second node of a pair gets the opposite)
+        if pairs:
+            pf = raw[o:o + 24 * len(pairs)].view("<f8").reshape(-1, 3); o += 24 * len(pairs); na = 3 * (pa[:, 0].astype(int) // 3); nb_ = 3 * (pa[:, 1].astype(int) // 3)
+            for d in range(3): np.add.at(self.C, na + d, pf[:, d]); np.subtract.at(self.C, nb_ + d, pf[:, d])
+            self.pair_normal = np.abs(pf[np.arange(len(pf)), pa[:, 0].astype(int) % 3])
         if nm: self.hz = info["modal_hz"]; self.shapes = raw[o:o + 8 * nfull * nm].view("<f8").reshape(nm, nfull)[:, dmap].copy()
         for q in info["passes"]: self.log(f"    core pass {q['pass']}: {q['held']} held, release {q['release']}, add {q['add']}, cg {q['cg']} its, {q['setup_s'] + q['solve_s']:.1f}s")
         self.core_info = info; held = act.copy(); held[np.asarray(fixed, int)] = True
-        self.u, self.act, self.R, self.held = u, act, R, held; self.log(f"    core: {info['cg_total']} cg its on {info['threads']} threads, {time.time() - t0:.1f}s")
+        self.u, self.act, self.R, self.held = u, act, R - self.C, held; self.Ku = R; self.log(f"    core: {info['cg_total']} cg its on {info['threads']} threads, {time.time() - t0:.1f}s")
         return u
 
     def _rigid_modes(self):
