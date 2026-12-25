@@ -1,6 +1,6 @@
 # Checked against CalculiX
 
-[CalculiX](http://www.calculix.de) is an established open-source structural FEA code. `ccx.py` writes our models out as
+[CalculiX](http://www.calculix.de) is an established open-source structural FEA code. `ccx.py` writes layerwise's models out as
 CalculiX input, runs it and reads the answers back. `l_bracket_check.py` runs the example L-bracket (printed on its
 side, 100 N on the shelf hole, one wall screw, push-only wall) three ways.
 
@@ -32,16 +32,16 @@ Sag is unchanged. The CalculiX results below belong to the earlier check.
 | CalculiX, 2.0 mm quadratic tetrahedra | 18,079 | 8.528 | 249 |
 | CalculiX, 1.5 mm quadratic tetrahedra | 33,528 | 8.671 | 225 |
 
-**Same mesh.** Given our voxels element for element, CalculiX returns our displacements and stresses to seven digits
+**Same mesh.** Given layerwise's voxels element for element, CalculiX returns its displacements and stresses to seven digits
 in all three build orientations, walls and infill included. With its own surface contact for the wall it lands on the
-same contact patch: sag within 0.001%, wall force 120.8 N against our 120.7 N.
+same contact patch: sag within 0.001%, wall force 120.8 N against layerwise's 120.7 N.
 
 **Independent mesh.** Tetrahedra that follow the real outline, with walls, skins and infill assigned from a 0.25 mm
-map, give 8.5 to 8.7 mm of sag and 225 to 249 N. Our voxels give 8.0 to 9.1 mm and 217 to 264 N. Both families move
+map, give 8.5 to 8.7 mm of sag and 225 to 249 N. The voxels give 8.0 to 9.1 mm and 217 to 264 N. Both families move
 with element size by about the same amount, so the spread is the price of meshing a sharp inside corner, not of
 voxels.
 
-**Buckling.** On the same mesh our lowest buckling factor matches CalculiX's `*BUCKLE` to four digits (a column, and
+**Buckling.** On the same mesh layerwise's lowest buckling factor matches CalculiX's `*BUCKLE` to four digits (a column, and
 the L-bracket with walls and infill: 17.527 against 17.530).
 
 **The Rust core** (`core/`) matches the Python solver to ten digits on the cases above, with the same contact patch.
@@ -54,7 +54,7 @@ node-by-node push-only loop in `ccx.push_only`, with CalculiX doing each linear 
 **Two parts in contact** (`two_part_check.py`): a beam lying loose across two pillars, pushed down at mid-span, so it
 bears on the pillars' inner edges and lifts at its ends. CalculiX uses its surface contact on the same mesh.
 
-| Grid | Sag, mm (ours / CalculiX) | Lift-off at the end, mm | Peak stress, MPa | Seconds |
+| Grid | Sag, mm (layerwise / CalculiX) | Lift-off at the end, mm | Peak stress, MPa | Seconds |
 |---|---|---|---|---|
 | 2 mm | 0.3487 / 0.3452 | 0.1740 / 0.1796 | 19.30 / 19.31 | 0.2 / 1.1 |
 | 1 mm | 0.3237 / 0.3241 | 0.1256 / 0.1265 | 17.80 / 17.83 | 0.8 / 15 |
@@ -80,7 +80,7 @@ comparison of the sums, not a prediction.
 grid, held at its screw hole only, 100 N on the shelf, with `"bead"` on. Each class (shell or infill, one of 8 bead
 directions) is a CalculiX element set with orthotropic constants and its own `*ORIENTATION`.
 
-| Build axis | Classes | Deflection, mm (ours / CalculiX) | Peak stress, MPa | Largest stress difference | Peak in-layer / between-layer index |
+| Build axis | Classes | Deflection, mm (layerwise / CalculiX) | Peak stress, MPa | Largest stress difference | Peak in-layer / between-layer index |
 |---|---|---|---|---|---|
 | y | 4 | 8.80284 / 8.80284 | 30.024 / 30.024 | 1e-7 of peak | 0.6583 / 0.4584, both codes |
 | z | 10 | 10.04547 / 10.04547 | 29.290 / 29.290 | 1e-7 of peak | 0.5152 / 1.3483, both codes |
@@ -118,7 +118,7 @@ across-bead strength as low as the weak-layer figure, tension across the walls s
 **Buckling in the Rust core** (LOBPCG) gives the same factors as the Python route and CalculiX above.
 
 **G-code.** For the example bracket sliced on its side in Bambu Studio, the reader recovers the slicer's own total to
-five digits (13,820.7 against 13,820.64 mm3). At 0.5 mm, 99.5% of the cells it calls wall or skin are ones our estimate
+five digits (13,820.7 against 13,820.64 mm3). At 0.5 mm, 99.5% of the cells it calls wall or skin are ones the estimate
 also calls shell. The estimate's mass swings with grid size (18.96 g at 1 mm, 15.76 g at 0.5 mm against 17.38 g
 sliced); with G-code the sag moves 3.6% across 1.5, 1.0 and 0.75 mm grids instead of 12%.
 
@@ -161,7 +161,7 @@ energy in 4% of the mass) and lists the upper stop block for removal.
 | Lower stop block halved | not here | -0.4% | -10.7% | -16.4% | -39.9% |
 
 All eight went the way the map said. The four changes that should do nothing moved every stiffness and strength number by under 1%, which
-is also the best figure we have for how repeatable a comparison on one grid is when the change lines up with the grid.
+is also the best figure there is for how repeatable a comparison on one grid is when the change lines up with the grid.
 The changes were chosen by hand inside the map's regions (the script stops if a box is not where the map says); the
 tool does not yet make the change itself. Two parts, one load each, one orientation: not a general proof.
 
@@ -204,7 +204,7 @@ and z, shared between its bottom nodes; CalculiX: `SPRING1` elements), 200 N at 
 | Peak stress, MPa | 14.24 | 14.25 |
 | Median element stress difference | 8.6e-05 of peak | |
 
-C. The base alone on those springs with 2 kg shared between its pillar-top nodes. CalculiX gets our lumped masses as
+C. The base alone on those springs with 2 kg shared between its pillar-top nodes. CalculiX gets the same lumped masses as
 `MASS` elements, so this compares the eigen-solve, not the lumping. First six frequencies, Hz:
 
 | layerwise core | layerwise without the core (scipy) | CalculiX |
@@ -225,7 +225,7 @@ Not yet checked against CalculiX: a gap closing within one part (tested only aga
 tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
-We haven't checked the failure predictions against physical break tests.
+The failure predictions have not been checked against physical break tests.
 
 ## Guard rails (20 December 2026)
 
@@ -282,7 +282,7 @@ headline region. With whole blocks per axis and a second cut half a block over, 
 
 **Several push-only planes** (`validation/multi_push_check.py`, issue #35). A 20 x 10 x 10 mm block in a slot, a floor
 and a wall at each end all able to push only, loaded on one end of its top face with 100 N down and 30 N towards the
-far wall. CalculiX does each linear solve on the same mesh; the loop that decides which nodes bear is ours.
+far wall. CalculiX does each linear solve on the same mesh; the loop that decides which nodes bear is layerwise's.
 
 | | layerwise | CalculiX |
 |---|---|---|

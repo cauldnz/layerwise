@@ -2,21 +2,22 @@
 
 ## FEA, from scratch
 
-For the L-bracket we need to know how much the shelf moves and what happens around the screw hole.
-We divide the bracket into small elements. Each one is a little block that stretches and shears in a known way when its corners move, and neighbouring blocks share
-corners, so they have to move together. You hold the corners where the screws are, push on the ones where the load
-goes, and write down that at every corner the forces from all the blocks touching it have to balance. That's tens of
-thousands of equations for a typical part, and solving them tells you how far every corner moved.
+Take the L-bracket. The questions are how far the shelf moves and what happens around the screw hole.
+The bracket is divided into small elements. Each is a little block that stretches and shears in a known way
+when its corners move, and neighbouring blocks share corners, so they have to move together. The corners at
+the screws are held, the ones under the load are pushed, and at every corner the forces from all the blocks
+touching it have to balance. That's tens of thousands of equations for a typical part, and solving them gives
+how far every corner moved.
 
-From how much each block got stretched you get its strain, and from the strain and the material's stiffness its
-stress, the force per square millimetre (MPa) inside the plastic. The result depends on where you put the loads
-and how much movement you allow at the fixings. In the [shelf bracket example](../validation/),
-changing which elements we checked near the wall roughly halved the predicted failure load.
+How much each block stretched is its strain. Strain times the material's stiffness is its stress, the force
+per square millimetre (MPa) inside the plastic. The answer depends on where the loads go and how the fixings
+are held. In the [shelf bracket example](../validation/), changing which elements were checked near the wall
+roughly halved the predicted failure load.
 
 ## What's different about a print
 
 A solid model with the same properties in every direction misses the hollow centre of the print
-and the weaker bond between layers. You can model both in a general-purpose FEA package.
+and the weaker bond between layers. A general-purpose FEA package can model both, with some work.
 Here the print settings or G-code supply the wall and skin distribution, and the material axes
 follow the build orientation. For the supplied PETG data, tensile strength across layers is
 roughly half the in-layer value.
@@ -27,50 +28,45 @@ be told what's in it. With the Rust core and a slicer installed, layerwise reads
 and estimates the fraction of each cell occupied by walls and skins. Otherwise it estimates the
 shell from the wall count, line width and solid layers.
 
-These are linear eight-node hexahedra (Hex8), not shell or beam elements. Fully integrated Hex8 elements can be
-too stiff in bending when a thin wall has only one or two cells through it. Centre stress, stepped surfaces and a
-sharply changing load or contact patch make grid size and origin matter. A comparison of close designs needs at
-least one `--grid-shift` or `--grid-spread` run on the baseline, and a thin member should have several cells
-through its loaded section.
+The cubes are linear eight-node elements (Hex8), not shells or beams. A thin wall with only one or two of
+them through it comes out too stiff in bending, so a loaded section wants several cells across it. Stress is
+read at each cube's centre and curved surfaces are stepped, so where the grid falls matters too. Run the
+first version of a design with `--grid-shift` to see by how much.
 
 Sparse infill contributes stiffness without modelling each strand. For infill fraction `f`, the
 default stiffness relative to solid material is `min(1, 0.5*f + 1.6*f*f)`, about 11% at 15% infill.
-This is a modelling assumption. It can't distinguish the stiffness of two patterns at the same
-effective density. In sliced cells the solver blends shell and infill stiffness by wall and skin
+That's an assumption, and it can't tell two patterns of the same density apart. In sliced cells the solver blends shell and infill stiffness by wall and skin
 fraction, rounded to discrete steps. The strength check includes cells with at least 25% shell
 after rounding and cells at full stiffness. It doesn't check individual sparse infill strands.
 
 Each cube's stiffness and strength also depend on which way the layers run through it. Strength gets checked twice,
 along the layers against maximum principal tension and between them with a quadratic interaction of through-layer
-tension and resultant through-layer shear. Between-layer compression is not checked. The interaction is an
-engineering assumption, not a failure envelope measured from mixed-mode print tests. Whichever goes first is what
+tension and shear on the layer plane. Layers pressed together are not checked. The interaction rule is an
+assumption: nobody has measured it on prints pulled and sheared at once. Whichever goes first is what
 the result reports as `in-layer` or `between layers`. If the layers separate, try rotating the part.
 
-A sharp corner can make the peak stress depend heavily on cell size. For each failure mode we
-take the 99.8th percentile of its positive indices in the checked cells. The larger of the two
-sets the reported load. Some cells can already exceed their limit at that load.
-`first_failure_N` is therefore a tail-screened estimate, not the load at the literal first failed cell.
-[Reading the results](results.md) explains how to check for a local weakness.
+At a sharp corner the single worst cell depends on the cell size more than on the part. So the reported
+load doesn't come from the worst cell. For each failure mode it comes from the 99.8th percentile of the
+checked cells, and the larger of the two sets `first_failure_N`. A few cells are already past their limit at
+that load. [Reading the results](results.md) explains how to check for a small weak place.
 
-## When can you scale a result?
+## When a result can be scaled
 
-For small displacements under proportional loading with unchanged, zero-gap constraints, doubling
-the force doubles the stress. You can run the bracket at 100 N and scale the result.
-A wall can push on the bracket but can't pull it back. The solver iterates to find which nodes
-bear against it and which lift away.
+While the part moves little and nothing changes about how it is held, doubling the force doubles the
+stress. So the bracket is run at 100 N and the failure load scaled from that. A wall can push on the bracket
+but can't pull it back, and the solver works out which nodes bear on it and which lift away.
 
-If a clip closes a gap, the part can stiffen suddenly. Even after contact, the deflection includes
-the travel needed to close the gap. Solve at each working load. Don't scale reactions or treat
-the extrapolated failure load as reliable when `scaling_warning` appears. The model doesn't
-follow large rotations, a hook slipping off a bar or a shelf creeping under load over time. A large scaled
-deflection is another reason not to treat an extrapolated load as a failure prediction; `scaling_warning`
-currently only identifies initial contact gaps.
+A gap that closes breaks the rule. A clip stiffens suddenly when its jaws meet, and its deflection includes
+the travel that closed the gap. The run flags this with `scaling_warning`: solve at each working load then,
+and don't scale reactions or trust the scaled failure load. The warning only knows about gaps. The model also
+doesn't follow large rotations, a hook slipping off a bar or a shelf creeping over time, so a large
+deflection at the scaled load is a reason to doubt it too.
 
 ## How it's checked
 
 The [validation record](../validation/) compares the L-bracket with CalculiX on the same voxels
-and on an independent tetrahedral mesh. In the historical y-up check, predicted sag varied from
-8.0 to 9.1 mm on the voxel grids and 8.5 to 8.7 mm on the tetrahedral meshes.
+and on an independent tetrahedral mesh. On its side, sag came out at 8.0 to 9.1 mm on the voxel grids and
+8.5 to 8.7 mm on the tetrahedral meshes.
 
-None of that checks the material figures or the failure rule against a part actually breaking. Until there's a test
-rig doing that, use the numbers to rank designs and orientations, and treat the absolute values as rough.
+That checks the solver. The material figures and the failure rule have not been checked against a part
+breaking; a test rig is on the way. The numbers rank designs and orientations. The absolute values are rough.

@@ -96,7 +96,7 @@ anything is solved. Each group has its own colour and name. Fixed supports are s
 with an arrow for the way they push. Springs are diamonds. Each force is an arrow with its head at the centre of the
 patch it is spread over, its newtons written beside the part on a thin line. Filled marks are on the near side of the
 part, hollow ones on the far side. A mark drawn as an outline round another is a second group on the same nodes, such
-as a sliding stop on a push-only seat. A `keep` region is a grey outline. A load on a face you did not mean, an
+as a sliding stop on a push-only seat. A `keep` region is a grey outline. A load on the wrong face, an
 underside or a side face, shows up here.
 
 **`map_build_<axis>.png`** colours the part by how hard it is working, one panel for along the layers and one for

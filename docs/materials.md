@@ -1,6 +1,5 @@
 # Materials
 
-
 `layerwise materials list` shows what works on this machine, and `layerwise materials show PLA` every figure with
 its source. Each result carries `material_source`. There are three levels, best first:
 
