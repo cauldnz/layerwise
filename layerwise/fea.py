@@ -97,6 +97,10 @@ def core_path():
     p = os.environ.get("LAYERWISE_CORE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "target", "release", "layerwise-core")
     return p if p != "off" and os.path.exists(p) else None
 
+def solve_rate():
+    """Elements per second for one solve: measured on the examples (two threads, 15,000 to 54,000 elements), or the Python solver."""
+    return 6500 * (os.cpu_count() or 2) if core_path() else 850
+
 
 PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
 

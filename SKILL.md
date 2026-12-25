@@ -24,9 +24,9 @@ run uses G-code. Otherwise it estimates walls and infill. Check the log and use 
    in the source CAD. STL has no unit metadata: layerwise treats its coordinates as millimetres, so the
    number can look plausible in the wrong units. Use the coordinates the inspector reports. Check hook
    slots and bends against the CAD if the profile is missing or ambiguous.
-2. Write `case.json` beside the mesh. Set `h` small enough for at least six cells across the thinnest
-   load-bearing section. `suggested_h` is based on the overall size and is only a starting point; it does
-   not measure a local hook throat, root or bend. A gap narrower than a cell can disappear or remain,
+2. Write `case.json` beside the mesh. Set `h` to `suggested_h`: six cells across `thinnest_section`, or
+   fewer with an `h_warning`. Check that section is the thinnest the load crosses. If the load crosses
+   `detail` or a smaller throat, use a sixth of its thickness. A gap narrower than a cell can disappear or remain,
    depending on where the grid lands. Use `"build_axis": "all"` to compare x, y and z up if orientation is
    open. Forces are totals in newtons, in mesh coordinates.
 

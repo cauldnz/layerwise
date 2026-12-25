@@ -26,12 +26,26 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   For a 3MF, `"z"` is how the designer sliced it.
 - `print`: the slicer settings, or `"from_3mf"` to read them from the file (it logs what it read; profiles on a
   listing can differ, so check). Infill is modelled by density only, not pattern.
-- `h`: grid size in mm. Use at least 6 across the thinnest loaded member. The numbers move a few percent either way
+- `h`: grid size in mm. Use at least 6 cells across the thinnest loaded member. The numbers move a few percent either way
   with grid size, and not always downwards as the grid gets finer, so compare designs at the same `h`.
-  The model uses linear Hex8 elements. Keep several cells through a member in bending; one or two cells can
-  lock or give a misleadingly stiff answer, especially in a thin wall. Use `--grid-shift` to check grid placement
+  The model uses linear Hex8 elements, which are too stiff in bending when few of them span the member: a plain
+  cantilever's sag comes out 35% low with one cell across it, 13% with two, 4% with four and 2% with six
+  ([validation](../validation/README.md)). A face that falls between grid lines costs more, up to 25% either way at four
+  cells and 17% at six, so pick an `h` that divides the thickness. Use `--grid-shift` to check grid placement
   and `--grid-spread` to check grid size. One solve takes about a second per 13,000
   elements with the core on two threads, and per 850 without it.
+- Where to get `h`: `layerwise inspect` measures the part and reports
+  - `thinnest_section`: the thickness (`mm`), a place that has it (`at_mm`) and the direction it is measured along (`across`).
+    It is the wall, flange or bar thickness that 5% of the surface is at or under, counting only surface with a parallel
+    face opposite, so fillets, chamfers, sharp tips and small text do not set it. `detail` is the same at 1%, given when
+    thinner. A smaller throat than that is not reported, and neither is a narrow slot or gap.
+  - `suggested_h`: puts six cells across that section, or as many whole cells as 100,000 elements allow, and is never above
+    2 mm. `suggested_h_gives` has the cells, elements and rough seconds for one solve. Before 26 December 2026 it was the
+    longest side over 110.
+  - `h_for_six_cells`: what six cells would cost. `h_warning` appears when the suggestion falls short of six.
+
+  Inspect does not know where the load goes. If it passes through the `detail`, or a thinner place, set `h` from that. A
+  run and a dry run warn when the thinnest section of a printed part gets three cells or fewer.
 - Selectors, all in mesh coordinates: `plane` (`axis`, `at`: `"max"`, `"min"` or a coordinate; it picks nodes within
   half a grid cell, and the run stops if it finds none), `box` (`min`, `max`), `cylinder` (`axis`, `center`,
   `radius`, optional `from` / `to` along the axis; only the two `center` values across the axis are used),

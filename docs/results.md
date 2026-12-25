@@ -14,6 +14,8 @@
   orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
 - `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). On an
   unsliced run a change to one of these may not show; `compare` warns when two runs differ in one.
+- `thinnest_section`: the thinnest section of the printed part with the fewest cells across it (`part`, `mm`, `at_mm`, `cells`), measured as
+  `layerwise inspect` does. The run warns at three cells or fewer ([case-file.md](case-file.md), `h`).
 - `slice_s`, `solve_s`, `total_s`: seconds this orientation spent in the slicer (0 when the G-code came from the
   cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
   sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over

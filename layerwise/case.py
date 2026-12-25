@@ -8,7 +8,7 @@ import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, library, sensitivity, overhang, modifiers as MOD, gcode as G
+from . import fea, materials, slicer, library, sensitivity, overhang, sections, modifiers as MOD, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -243,7 +243,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h, mesh.bounds[0] - shift * h if shift else None); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
-    rate = 6500 * (os.cpu_count() or 2) if fea.core_path() else 850          # elements per second for one solve: measured on the examples (two threads, 15,000 to 54,000 elements), or the Python solver
+    rate = fea.solve_rate()
     again = any(s.get("type") == "push_only" for s in case.get("supports", [])) or "parts" in case or case.get("contact", {}).get("reach", 0) > 0; sec = ne / rate
     log(f"{ne} elements at h = {h} mm; about {sec:.0f} s per orientation for one solve" if sec >= 1.5 else f"{ne} elements at h = {h} mm; a second or two per orientation for one solve")
     if again: log("  a push-only support or contact between parts repeats the solve until the bearing patch settles: on the examples 3 to 20 times that, more above 50,000 elements. The first orientation's time is the guide for the rest.")
@@ -256,6 +256,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice", True)   # sliced by default when a slicer is there
     mods = case.get("modifiers", []); pmesh = [m for m, _ in loaded] if "parts" in case else [mesh]
+    idle_part = [q.get("fixture", bool(fea.resolve_material(q.get("material", mat)).get("isotropic"))) for q in own] or [False]; thin = []        # the thinnest section of each printed part, and how many cells it gets (issue 121)
+    for m, nm, skip in zip(pmesh, names, idle_part):
+        s = None if skip or shift else sections.thinnest(m); said = sections.coarse(s, h, repr(nm) if own else "the part")
+        if s: thin.append(dict(part=nm, mm=s["mm"], at_mm=s["at_mm"], cells=round(s["mm"] / h, 1)))
+        if said: log("  WARNING: " + said)
     mod_parts = lambda q: [names.index(q["part"])] if "part" in q else list(range(len(pmesh)))          # which parts a modifier acts on
     mod_bounds = lambda q: (np.min([pmesh[i].bounds[0] for i in mod_parts(q)], 0), np.max([pmesh[i].bounds[1] for i in mod_parts(q)], 0))
     def mod_cells(shape, at):                                                # each modifier as cells of the grid whose centres lie in it
@@ -362,6 +367,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         lab = np.zeros(M.solid.shape, int); lab[M.eijk] = M.ebody + 1; bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
         if res_mods: res["modifiers"] = res_mods
+        if thin: res["thinnest_section"] = min(thin, key=lambda q: q["cells"])
         res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"
         if psl:                                                              # an assembly: the printed parts' supports and print times added up
             got = [(s["gcode"], q["mat"]["rho"] or 0.00124) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]
