@@ -5,8 +5,8 @@
   "material": "PETG",
   "print": {"walls": 3, "line": 0.42, "top": 4, "bottom": 3, "layer": 0.24, "infill": 0.20},
   "supports": [
-    {"name": "upper wall screw", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "x", "center": [0, 137.5, 12.5], "radius": 6.0, "from": 149}}, {"surface": true}]}},
-    {"name": "lower wall screw", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "x", "center": [0, 63.7, 12.5], "radius": 6.0, "from": 149}}, {"surface": true}]}},
+    {"name": "lower wall screw", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "x", "center": [0, 137.5, 12.5], "radius": 6.0, "from": 149}}, {"surface": true}]}},
+    {"name": "upper wall screw", "type": "fixed", "where": {"all": [{"cylinder": {"axis": "x", "center": [0, 63.7, 12.5], "radius": 6.0, "from": 149}}, {"surface": true}]}},
     {"name": "wall", "type": "push_only", "where": {"plane": {"axis": "x", "at": "max"}}}
   ],
   "loads": [{"force": [0, 100, 0], "where": {"all": [{"plane": {"axis": "y", "at": "min"}}, {"cylinder": {"axis": "y", "center": [20.0, 0, 12.5], "radius": 6.5}}]}}],

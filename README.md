@@ -36,7 +36,7 @@ on the outer shelf hole.
 ![Where the screws, the wall and the load landed on the shelf bracket.](docs/images/shelf_bracket_setup.png)
 
 Without a slicer installed the answer should come back close to 477 N lying on its side (z up), where it
-breaks first in the wall leg beside the lower screw, 431 N with x up, and 249 N with y up, where the layers
+breaks first in the wall leg beside the upper screw, 431 N with x up, and 249 N with y up, where the layers
 of the wall leg are pulled apart. The worst way up carries half the best.
 
 For another part, attach its STL and change the second paragraph to say how that part is held and loaded.
