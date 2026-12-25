@@ -11,7 +11,37 @@ It uses the print orientation, walls, skins and infill to estimate how far the p
 
 ![The L-bracket standing on one leg. Red is near failure: the layers in the upright leg are being pulled apart.](docs/images/l_bracket_3d.png)
 
-## Try the bracket
+## Try it with an agent
+
+layerwise is made to be driven by a coding agent. This prompt runs as it stands, on a shelf bracket that
+ships in the repo:
+
+```
+Clone https://github.com/cauldnz/layerwise and install it the way its README says.
+Read its SKILL.md and follow it.
+
+Test examples/shelf_bracket/shelf_bracket.stl. It is screwed to a wall through its two holes and
+carries 10 kg at the outer end of the shelf. It will be printed in PETG with 3 walls and 20% infill.
+
+1. Show me setup.png, the picture of where you put the screws and the load, and wait for my OK.
+2. Run it every way up. Tell me which way to print it, how much that matters, and where it breaks first.
+3. Tell me where layerwise says to add plastic.
+
+Take every number from layerwise. Don't estimate.
+```
+
+The picture it should stop and show looks like this: two wall screws held, the wall pushing back, 100 N
+on the outer shelf hole.
+
+![Where the screws, the wall and the load landed on the shelf bracket.](docs/images/shelf_bracket_setup.png)
+
+Without a slicer installed the answer should come back close to 477 N lying on its side (z up), where it
+breaks first in the wall leg beside the lower screw, 431 N with x up, and 249 N with y up, where the layers
+of the wall leg are pulled apart. The worst way up carries half the best.
+
+For another part, attach its STL and change the second paragraph to say how that part is held and loaded.
+
+## Try it by hand
 
 Download the [ZIP](https://github.com/cauldnz/layerwise/archive/refs/heads/main.zip) and unpack it, or clone the repo.
 You need Python 3.10 or later. In the folder with `pyproject.toml`:
@@ -84,27 +114,6 @@ adding or removing plastic. Every solved run also writes a 3D version you can op
 cut open. Here's a bungee hook:
 
 ![A bungee hook in the 3D view, with the pull, a hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
-
-## With an agent
-
-layerwise is made to be driven by a coding agent. This prompt runs as it stands, on a shelf bracket in the repo:
-
-```
-Clone https://github.com/cauldnz/layerwise, read its SKILL.md and install it.
-
-Then test examples/shelf_bracket/shelf_bracket.stl from that repo. It screws to a wall through its two
-holes and carries 10 kg at the outer end of the shelf. It will be printed in PETG with 3 walls and 20% infill.
-
-Show me the picture of where you put the screws and the load before you solve anything.
-Then tell me which way up to print it, where it breaks first, and one change that would make it stronger.
-```
-
-For another part, attach its STL and change the second paragraph to say how that part is held and loaded.
-
-The setup picture is the step worth insisting on. It's easy to put the load on the underside of a shelf
-by accident.
-
-![Where the screw, the wall and the load landed on the L-bracket.](docs/images/l_bracket_setup.png)
 
 ## What it actually does
 
