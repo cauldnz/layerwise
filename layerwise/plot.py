@@ -173,7 +173,8 @@ def setup(S, path, title=""):
     for d, f in enumerate((ax.set_xlim, ax.set_ylim, ax.set_zlim)): f(box[0][d], box[1][d])
     dn = _down(groups) or (2, -1.0); ax.view_init(22, -55, vertical_axis="xyz"[dn[0]])            # before the box aspect, which is set for the axis that is up
     if dn[1] > 0: (ax.invert_xaxis, ax.invert_yaxis, ax.invert_zaxis)[dn[0]]()
-    ax.set_box_aspect(box[1] - box[0], zoom=1.1); ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_zlabel("z"); ax.set_title("from an angle" + (", the load pointing down" if dn != (2, -1.0) else ""), fontsize=9)   # each axis as long as the part is, so a thin part is not lost in a cube
+    ax.set_box_aspect(box[1] - box[0], zoom=1.1); ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_zlabel("z"); ax.set_title("from an angle" + (", the load pointing down" if dn != (2, -1.0) else ""), fontsize=9)
+    for d, axis in enumerate((ax.xaxis, ax.yaxis, ax.zaxis)): axis.set_major_locator(matplotlib.ticker.MaxNLocator(6 if box[1][d] - box[0][d] > 0.4 * span else 3))   # a short axis gets few numbers, or they run together   # each axis as long as the part is, so a thin part is not lost in a cube
     fig.legend(handles=_legend(groups), loc="outside lower center", ncol=1 if len(groups) < 4 else 2, fontsize=8.5, frameon=False, title_fontsize=8,
                title="filled mark = near side, hollow = far side; an outline round another mark = both groups hold those nodes.\nForce arrow: head at the centre of the patch the force is spread over.  Push-only arrow: the way the support pushes the part.")
     fig.suptitle(title or "supports and loads as placed (before solving)", fontsize=11)
