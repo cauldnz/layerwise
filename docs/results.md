@@ -97,7 +97,8 @@ with an arrow for the way they push. Springs are diamonds. Each force is an arro
 patch it is spread over, its newtons written beside the part on a thin line. Filled marks are on the near side of the
 part, hollow ones on the far side. A mark drawn as an outline round another is a second group on the same nodes, such
 as a sliding stop on a push-only seat. A `keep` region is a grey outline. A load on the wrong face, an
-underside or a side face, shows up here.
+underside or a side face, shows up here. The pictures are drawn with the largest load pointing down the page. A view that
+would show it pointing up is turned half a turn, and its title says so; the axis numbers then run the other way.
 
 **`map_build_<axis>.png`** colours the part by how hard it is working, one panel for along the layers and one for
 between them. Each entry in `hot_spots` is ringed and numbered, on the panel for the way it fails, and listed under the
