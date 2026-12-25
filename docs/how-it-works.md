@@ -61,7 +61,7 @@ the travel that closed the gap. The run flags this with `scaling_warning`: solve
 and don't scale reactions or trust the scaled failure load.
 
 Bending a long way breaks it too. The solver keeps the lever arm and the angle of the load as drawn, and in a part that
-turns as it bends both change. So the run measures how far the part turns and sets `large_deflection` past 10 degrees,
+turns as it bends both change. So the run measures how far the part turns and sets `large_deflection` past 20 degrees,
 at the applied load or at the failure load. Rotation is used instead of sag because sag misses a hook that swings
 sideways: by its failure load the bungee hook, printed with z up, has moved 2% of its length along the pull and turned 12 degrees.
 
@@ -77,7 +77,7 @@ The leg is the upright of a bracket, clamped at its foot, with the loaded arm at
 | 30 degrees | 0.90, 1.07 | 1.00, 0.93 | 1.11, 0.84 |
 | 40 degrees | 0.84, 1.13 | 0.95, 0.94 | 1.09, 0.82 |
 
-At 10 degrees the failure load is out by 1 to 8%, less than the 11 to 17% that moving the grid does to a hook. A bracket
+At 20 degrees the failure load is out by up to 13%, about what moving the grid does to a hook (11 to 17%). A bracket
 with a leg as long as its arm fails sooner than the linear answer, because the load swings away from the wall as the
 leg leans.
 

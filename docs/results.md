@@ -30,7 +30,7 @@
   `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
 - `rotation_deg` and `rotation_deg_at_failure`: the furthest any place in the printed part turns, at the applied load and
   scaled to the first-failure load. A fixture doesn't count. Each figure is averaged over a ball two cells in radius.
-- `large_deflection`: present when either of those is past 10 degrees, with a sentence saying which number is rough.
+- `large_deflection`: present when either of those is past 20 degrees, with a sentence saying which number is rough.
   Past the limit at the applied load, the sag is rough, and so is a failure load at or above it. Past it only at the
   failure load, the sag stands and the failure load is rough. With `load_cases` it names the case that bends most. The run prints it under the summary line.
   `compare` repeats it as a note and keeps its verdicts: a frame shaped like the strut bracket is 7% out at 40 degrees,

@@ -168,7 +168,7 @@ def spots(M, r, ok, P, h, pct=99.8):
         w = lab[ei, ej, ek] == i + 1; cl.append(dict(at_mm=[round(float(v), 1) for v in M.ec[w].mean(0)], share=round(float(size[i] / max(size.sum(), 1)), 2)))
     return e, round(P / max(float(loc[e]), 1e-12), 1), loc, cl
 
-TURN = 10.0        # degrees a linear model is good to: there it is 1 to 8% off on failure load for the shapes in validation/large_deflection_check.py
+TURN = 20.0        # degrees a linear model is good to: there it is up to 13% off on failure load for the shapes in validation/large_deflection_check.py, about what moving the grid does to a hook
 
 def turned(M, u, skip=(), k=2):
     """How far the part turns, in degrees: the largest rotation (half the curl of the displacement) at any element of a printed

@@ -406,6 +406,6 @@ before the pass loop was changed to stop going round in circles (#56); which cha
 
 **How far a linear solve can be trusted to bend** (`large_deflection_check.py`, issue #122). The exact curve of a thin elastic
 line against the linear answer, for a straight arm and for a bracket with a leg 0.5, 1 and 1.5 times its arm. It needs no
-CalculiX. The straight arm agrees with the elliptic integrals to five decimals. At 10 degrees of rotation the true sag is
-0.99 to 1.07 of the linear one and the true failure load 0.92 to 1.01 of it, which is where `large_deflection` is set. The
+CalculiX. The straight arm agrees with the elliptic integrals to five decimals. At 20 degrees of rotation the true sag is
+0.95 to 1.11 of the linear one and the true failure load 0.87 to 1.03 of it, which is where `large_deflection` is set. The
 table is in [how it works](../docs/how-it-works.md#when-a-result-can-be-scaled).

@@ -1031,7 +1031,7 @@ def test_large_deflection_is_measured_and_said(tmp_path):
     b = run(1.05 * C.TURN / per); assert b["rotation_deg"] == pytest.approx(1.05 * C.TURN, rel=0.02) and "at the applied load" in b["large_deflection"] and "sag" in b["large_deflection"].split(", so ")[1]
     assert b["rotation_deg_at_failure"] == pytest.approx(b["rotation_deg"] * b["first_failure_N"] / b["applied_load_N"], rel=0.01)
     assert np.degrees(1.5 * b["sag_mm"] / 80) == pytest.approx(b["rotation_deg"], rel=0.15)                          # an end-loaded cantilever's end turns 1.5 sag / length
-    assert C.large(3, 9.9) is None and C.large(5.2, 13.2).endswith("so the failure load is rough.") and C.large(13, 30).endswith("so sag and failure load are rough.") and C.large(13, 9).endswith("so the sag is rough.")
+    assert C.large(3, 19.9) is None and C.large(13.4, 30.1).endswith("so the failure load is rough.") and C.large(21, 39).endswith("so sag and failure load are rough.") and C.large(24, 15).endswith("so the sag is rough.")
 
 def test_rotation_sees_a_small_arm_and_not_a_fixture():
     """The furthest-turning place counts even when it is a sliver of the part, and a fixture's own swing does not."""
@@ -1043,12 +1043,12 @@ def test_rotation_sees_a_small_arm_and_not_a_fixture():
     assert C.turned(M, u.ravel()) > 10                                                                               # the same arm as part of one body
 
 def test_the_large_deflection_limit_against_the_exact_curve():
-    """At the limit the linear answer is within a tenth of the elastica, straight arm or bracket, and the elastica is right."""
+    """At the limit the linear answer is within 15% of the elastica, straight arm or bracket, and the elastica is right."""
     import importlib.util
     from layerwise import case as C
     sp = importlib.util.spec_from_file_location("ld", os.path.join(os.path.dirname(__file__), "..", "validation", "large_deflection_check.py")); ld = importlib.util.module_from_spec(sp); sp.loader.exec_module(ld)
     assert ld.elastica(1.0, 0)[:2] == pytest.approx(ld.closed_form(1.0), rel=1e-5)
-    for leg in (0, 1, 1.5): assert all(abs(v - 1) < 0.1 for v in ld.off(C.TURN, leg))
+    for leg in (0, 1, 1.5): assert all(abs(v - 1) < 0.15 for v in ld.off(C.TURN, leg))
     assert ld.off(30, 1.5)[1] < 0.9 and ld.off(30, 0)[1] > 1.05
 
 def test_compare_notes_large_deflection_and_still_judges():
@@ -1060,7 +1060,7 @@ def test_load_cases_give_one_large_deflection_line(tmp_path, capsys):
     """Several load cases, one line per orientation: the case that bends most, the others by name."""
     from layerwise import cli
     case = _box_case(tmp_path, (80, 10, 10)); where = dict(plane=dict(axis="x", at="max")); case.pop("loads")
-    case["load_cases"] = [dict(name=n, loads=[dict(force=f, where=where)]) for n, f in (("pull", [1, 0, 0]), ("down", [0, 0, -120]), ("up", [0, 0, 100]))]
+    case["load_cases"] = [dict(name=n, loads=[dict(force=f, where=where)]) for n, f in (("pull", [1, 0, 0]), ("down", [0, 0, -240]), ("up", [0, 0, 200]))]
     json.dump(case, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(tmp_path / "o"), "--quiet", "--no-slice"]) == 0
     r = json.load(open(tmp_path / "o" / "results.json"))[0]; out = capsys.readouterr().out
     assert out.count("WARNING: load case down bends") == 1 and "Also: up." in out and "pull" not in r["large_deflection"] and r["load_cases"]["pull"]["rotation_deg"] < 1
