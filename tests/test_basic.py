@@ -1130,3 +1130,67 @@ def test_load_cases_give_one_large_deflection_line(tmp_path, capsys):
     json.dump(case, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(tmp_path / "o"), "--quiet", "--no-slice"]) == 0
     r = json.load(open(tmp_path / "o" / "results.json"))[0]; out = capsys.readouterr().out
     assert out.count("WARNING: load case down bends") == 1 and "Also: up." in out and "pull" not in r["large_deflection"] and r["load_cases"]["pull"]["rotation_deg"] < 1
+
+# ---- issue 123: compare says what differs in the setup before the table
+
+def _arm(shift=0.0, h=1.0, turn=np.eye(3), at=(0, 0, 0), **over):
+    """The L-bracket example's setup as a run records it (dry run, so the patches are real), turned and moved as a whole."""
+    from layerwise import case as C, compare as X
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); c = json.load(open(os.path.join(here, "case.json"))); c.update(h=h, build_axis="y", **over)
+    r = C.run(c, here, log=lambda *a: None, dry_run=True, shift=shift)[0]; gs = []
+    for g in r["groups"]:
+        q = X._seat(g, np.array(turn, float), np.array(at, float)); gs.append(dict(g, box_mm=q["box"].tolist(), centre_mm=q["at"].tolist(), on_faces=sorted(q["faces"]), **({"force_N": q["vec"].tolist()} if "force_N" in g else {}), **({"pushes": q["pushes"]} if "pushes" in g else {})))
+    box = np.sort(np.array([[0, 0, 0], [60, 30, 60]], float) @ np.asarray(turn).T, 0) + at
+    return _res(grid_mm=h, groups=gs, mesh=dict(volume_cm3=10.0, bounds=box.tolist()), print=dict(walls=4, line=0.45, top=5, bottom=4, layer=0.2, infill=0.15, infill_E=0.11), material="PETG")
+
+def _load(at=18, force=(0, 0, -100), z="max"): return [dict(force=list(force), where=dict(all=[dict(plane=dict(axis="z", at=z)), dict(cylinder=dict(axis="z", center=[at, 15, 0], radius=6.5))]))]
+
+def test_compare_is_quiet_about_a_setup_that_only_looks_different():
+    """Grid placement, grid size, the mesh's own origin or a quarter turn, and swapped names are not a changed setup."""
+    from layerwise import compare as X
+    a = _arm(); assert X.setup(a, a) == [] and all(X.setup(a, _arm(s)) == [] for s in (0.25, 0.5, 0.75)) and X.setup(a, _arm(h=1.25)) == []
+    moved = X.setup(a, _arm(0.5, at=(100, -40, 7))); assert len(moved) == 1 and "B's mesh sits +100 mm in x, -40 mm in y, +7.0 mm in z" in moved[0]
+    about_y = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]; turned = X.setup(a, _arm(0.5, turn=about_y)); assert len(turned) == 1 and "turned 90 degrees about y" in turned[0]     # about the build axis: still the same print
+    both = X.setup(a, _arm(turn=about_y, at=(0, 0, 50))); assert "WARNING" in both[1] and "all of this fits if B's mesh was turned 90 degrees about y" in both[-1]   # as deep as it is tall, turned and moved: its bounds cannot tell
+    over = X.setup(a, _arm(turn=[[1, 0, 0], [0, 0, -1], [0, 1, 0]])); assert "WARNING" in over[1] and "A's build y is B's build z" in over[2]                         # about another axis: build y is now another way up
+    b = json.loads(json.dumps(a)); b["groups"][0]["name"], b["groups"][1]["name"] = "x", "wall screw"; assert X.setup(a, b) == []                                    # issue 115 swapped two names
+    b = json.loads(json.dumps(a)); b["groups"][0]["box_mm"][0][0] -= 4; b["groups"][0]["centre_mm"][0] -= 2; assert X.setup(a, b) == []                              # a wall 4 mm thicker: the screw's patch grew with it
+
+def test_compare_lists_what_changed_without_warning():
+    from layerwise import compare as X
+    a = _arm(); part = dict(mass_g=1.0, material="PETG", build_axis="z")
+    b = dict(a, print=dict(a["print"], walls=6, infill=0.3, infill_E=0.29), material="PLA", mass_source="gcode", modifiers=[dict(name="ring", print=dict(walls=6))]); t = X.setup(a, b)
+    assert len(t) == 1 and all(w in t[0] for w in ("walls 4 to 6", "infill 0.15 to 0.3", "material PETG to PLA", "modifier added: ring", "B is sliced")) and "infill_E" not in t[0]
+    assert X.setup(dict(a, parts=dict(arm=part)), dict(a, parts=dict(arm=part, strut=part))) == ["What changed from A to B: part added: strut."] and "A is one part" in X.setup(a, dict(a, parts=dict(arm=part)))[0]
+    heavy = _arm(loads=_load(force=(0, 0, -200))); assert X.setup(a, heavy) == ["What changed from A to B: load 1: 100 to 200 N (sag below is scaled to A's load)."]
+    assert "WARNING" in X.setup(dict(a, scaling_warning="gap"), heavy)[0] and "solve both at one load" in X.setup(dict(a, scaling_warning="gap"), heavy)[1]          # nothing can be scaled through a gap
+    sliced = lambda f: dict(a, gcode={}, print=dict(a["print"], infill=f)); assert X.setup(sliced(0.15), sliced(0.17)) == [] and "infill" in X.setup(sliced(0.15), sliced(0.3))[0]   # the fill read back from G-code follows the shape
+
+def test_compare_warns_when_the_runs_answer_two_questions():
+    from layerwise import compare as X
+    a = _arm(); said = lambda **k: "\n".join(X.setup(a, _arm(**k))).partition("WARNING: A and B are not held and loaded the same way")[2]
+    assert "lever about the supports is 50 mm against 40 mm" in said(loads=_load(8)) and said(loads=_load(8), at=(100, 0, 0)) and "acts another way" in said(loads=_load(force=(0, 0, 100)))
+    assert "on another face (z max in A, no outer face in B)" in said(loads=_load(z=54)) and "load 2" in said(loads=_load() + _load(40))
+    c = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket", "case.json"))); screw, wall = c["supports"]
+    assert "support 'wall' (push_only) is only in A" in said(supports=[screw]) and "holds xyz in A and xz in B" in said(supports=[dict(screw, dofs="xz"), wall, dict(screw, name="side", dofs="y")])
+    assert "support 'wall' is push_only in A and fixed in B" in said(supports=[screw, dict(name="wall", type="fixed", where=wall["where"])])
+    wide = json.loads(json.dumps(screw)); wide["where"]["all"][0]["cylinder"]["radius"] = 14; assert "covers" in said(supports=[wide, wall])
+    two = lambda g: dict(a, governing_load_case=g, load_cases=dict(down=dict(applied_load_N=100.0), tug=dict(applied_load_N=50.0))); assert X.setup(two("down"), two("down")) == [] and "'down' governs A and 'tug' governs B" in X.setup(two("down"), two("tug"))[1]
+
+def test_compare_setup_skips_what_an_older_file_lacks():
+    from layerwise import compare as X
+    a = dict(_arm(), parts=dict(arm=dict(material="PETG")), modifiers=[dict(name="ring", print=dict(walls=6))])
+    for k in ("groups", "mesh", "print", "material", "mass_source", "parts", "modifiers"): b = {q: v for q, v in a.items() if q != k}; X.setup(a, b); X.setup(b, a)
+    assert X.setup(a, {k: v for k, v in a.items() if k != "groups"})[0].startswith("note: supports and loads not checked")
+    for i in range(3):
+        for k in a["groups"][i]: b = json.loads(json.dumps(a)); del b["groups"][i][k]; assert not any(l.startswith("WARNING") for l in X.setup(a, b) + X.setup(b, a)), k
+
+def test_compare_page_carries_the_setup_warning(tmp_path, capsys):
+    """The page takes each build's block out of the printed text, setup lines and all."""
+    from layerwise import cli
+    for n, f in (("a", [0, 0, -10]), ("b", [0, 10, 0])):
+        d = tmp_path / n; d.mkdir(); json.dump(_box_case(d, build_axis="all", loads=[dict(force=f, where=dict(plane=dict(axis="x", at="max")))]), open(d / "case.json", "w"))
+        assert cli.main(["run", str(d / "case.json"), "--out", str(d / "out"), "--quiet", "--no-summary", "--no-slice"]) == 0
+    capsys.readouterr(); assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side")]) == 0
+    out = capsys.readouterr().out; assert out.count("acts another way") == 3 and out.index("acts another way") < out.index("build x")
+    for ax in "xyz": page = (tmp_path / "side" / f"compare_build_{ax}.html").read_text(); assert "acts another way" in page and f"build {ax}  " in page and "first failure, N" in page

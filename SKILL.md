@@ -78,7 +78,9 @@ for model assumptions. For several loads inspect each subfolder, including the g
   `compare` still ranks such runs. Stiffen the part before reading much into its absolute load.
 - Compare the same physical setup: material, print settings, slicer, support definition, load location and
   magnitude. Geometry can move between revisions; the fixings and contact patches still need to represent
-  the same question. Saved result files are compared as saved and are not proof that the inputs match.
+  the same question. `compare` prints what changed above each table, and a `WARNING` when supports or loads
+  differ: resolve it, or tell the user the verdicts answer two questions. It cannot see contact settings,
+  `exclude_radius`, per-part print settings or custom material figures. Check those by hand.
 - Try rotating a part failing between layers. For in-layer failure, try thickening the section or shortening
   the lever. A slicer modifier (more walls, solid infill) round a hot spot is often cheaper than
   changing the shape: see `modifiers` in case-file.md. Use the sensitivity map to choose one change. Recheck placement and rerun at the same `h`.
