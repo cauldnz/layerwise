@@ -84,7 +84,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   "b.stl"}]`, each mesh in its assembled position. Faces that touch can push on each other but not pull, and slide
   freely: only a weak sideways tie, a thousandth of the softer part's stiffness, stops a loose part drifting. Add `{"part": "bracket"}` to a selector's `all` list to pick nodes on one part. `"contact": {"clearance":
   0.2}` gives touching faces their real fit, and `"friction": "stick"` stops them sliding. Needs the Rust core.
-  A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of your own figures: see Materials) and `"print"`
+  A part may carry its own `"build_axis"`, `"material"` (a name, or a dict of the case's own figures: see Materials) and `"print"`
   settings; whatever it leaves out comes from the case. The result lists each part's mass under `parts`.
 - **A fixture** is a part that is there to load or hold the printed parts and is not being designed: a glass panel,
   a board, a pin. `"fixture": true` on a part leaves it out of `mass_g`, strength per gram, the strength check, hot
@@ -135,7 +135,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   modifier, and `results.json` lists them under `modifiers`. On a sliced run the part's sparse infill is still read as
   one figure, so a modifier asking for denser but not solid infill counts for less than it should; solid infill and
   extra walls come through in full. [examples/screw_plate](../examples/screw_plate/) is the worked example.
-- **G-code you already have**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
+- **G-code already sliced**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. This fixes the orientation to z up. Needs the Rust core.
 - **Bead direction** (with `slice` or `gcode` only): `"bead": true` makes each shell cell whose plastic runs one way
   (walls, mostly) stiff and strong along the bead and weaker across it; crossed skins stay as they were. The
