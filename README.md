@@ -104,17 +104,18 @@ roughly half the strength along them. [How it works](docs/how-it-works.md) expla
 
 ## How much to believe it
 
-The sums are right. Given the same mesh of the L-bracket, layerwise and [CalculiX](http://www.calculix.de)
-agree to seven digits. Whether the model is right is another matter. The [validation notes](validation/)
-show how much the setup moves the answer: changing which cells are checked near the wall took the shelf
-bracket from 945 N to 477 N.
+layerwise is for choosing between designs: which way up, with a brace or without, three walls or six. It says
+which change helped and roughly how much.
 
-No prediction has been checked against a real part breaking yet. A test rig is being built. Until then, use layerwise
-to compare designs, not to rate them. Sliding the grid a fraction of a cell moved the predicted failure
-load by 11 to 17% on a bungee hook, a tyre lever and a wall hook, so run the first version of a design
-with `--grid-shift` and don't believe a gain smaller than the spread it reports. The model doesn't cover
-impact, fatigue, heat or creep. A screw pulling through is only checked if the screw is its own part, as
-in the [screw plate](examples/screw_plate/). Don't use the numbers as load ratings.
+The arithmetic is checked. On the same mesh of the L-bracket it agrees with [CalculiX](http://www.calculix.de)
+to seven digits. The absolute numbers are softer. Changing which cells are checked near the wall took the
+shelf bracket from 945 N to 477 N ([validation notes](validation/)), and sliding the grid a fraction of a
+cell moves a hook's failure load by 11 to 17%. `--grid-shift` measures that spread for a part. A gain smaller
+than it isn't a gain.
+
+No printed part has been broken against a prediction yet; a test rig is on the way. Impact, fatigue, heat and
+creep aren't modelled, and a screw pulling through is only caught when the screw is its own part, as in the
+[screw plate](examples/screw_plate/). The numbers are not load ratings.
 
 ## Materials
 
