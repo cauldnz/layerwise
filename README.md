@@ -14,21 +14,17 @@ It uses the print orientation, walls, skins and infill to estimate how far the p
 ## Try the bracket
 
 Download the [ZIP](https://github.com/cauldnz/layerwise/archive/refs/heads/main.zip) and unpack it, or clone the repo.
-Open a terminal in the folder containing `pyproject.toml`. You need Python 3.10 or later.
-Create a virtual environment with `python -m venv .venv` (use `python3` if needed). Activate it with
-`source .venv/bin/activate` on macOS or Linux, or `.venv\Scripts\activate.bat` in Windows Command Prompt.
-Then run
+You need Python 3.10 or later. In the folder with `pyproject.toml`:
 
 ```sh
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate.bat
 python -m pip install -e .
 python examples/l_bracket/make_stl.py
 layerwise run examples/l_bracket/case.json --no-slice
 ```
 
-This puts a 100 N load (roughly the weight of 10 kg) on the shelf hole. Look at the sag first. Even on its
-side, the best of the three orientations, this little 60 mm bracket bends about 8 mm in the model.
-That's a lot of movement for a calculation that assumes small deflections. I wouldn't rely on the exact
-figures, particularly at higher loads. Open `examples/l_bracket/results/view_build_y.html` to see where it's working hardest.
+That hangs 100 N, about 10 kg, from the shelf hole of a 60 mm bracket and prints one line for each way up:
 
 ```
 build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 111.5 N (89.7-126.5), between layers, 6.8 N/g, sag 10.2209 mm at 100.0 N
@@ -36,10 +32,14 @@ build y: 18.87 g, first failure 224.6 N (224.6-224.6), in-layer, 11.9 N/g, sag 8
 build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 100.6 N (81.0-114.1), between layers, 6.1 N/g, sag 9.8792 mm at 100.0 N
 ```
 
-The letter is the axis pointing up off the bed. On its side (y) the predicted failure load is about
-twice that of either upright print. On end, the load pulls the layers apart. The numbers in brackets
-show what happens when you change the assumed layer strength. All three y figures match because
-the plastic fails along the layer in each calculation.
+The letter is the axis pointing up off the bed. On its side (y) the bracket takes about twice the load of
+either upright print, where the load pulls the layers apart. The numbers in brackets are the same sum with
+weaker and stronger layer bonding. On its side they don't move, because the plastic gives way along the
+layers, not between them.
+
+Look at the sag too. Even on its side this little bracket bends 8 mm in the model. That's a lot for a
+calculation that assumes small movements, so I wouldn't lean on the exact figures. Open
+`examples/l_bracket/results/view_build_y.html` to see where it's working hardest.
 
 `--no-slice` estimates the walls and infill. For a closer look, install Rust, run
 `(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer or PrusaSlicer
@@ -73,22 +73,24 @@ is well outside what I'd trust this model to predict accurately. That's the vers
 
 ### Reading the map
 
-Back on the original L-bracket, look at the upright print. The right-hand panel shows the between-layer failure index. It goes red up the
-wall side of the upright leg, above the screw, where the shelf is trying to lever the bracket off the wall:
+Back on the first L-bracket, printed standing up. The right-hand panel is how close the layers are to
+pulling apart. It goes red up the wall side of the upright leg, above the screw, where the shelf is trying
+to lever the bracket off the wall:
 
 ![Stress map of the L-bracket printed standing up. Left: along the layers. Right: between them.](docs/images/l_bracket_map.png)
 
-The numbered rings are hot spots, the diamond marks the weakest local region, and the boxes are where to try adding or
-removing material. Every solved run also writes a 3D version you open in a browser, turn round and cut
-open. Here's one of my bungee hooks:
+The numbered rings are hot spots, the diamond is the weakest small place, and the boxes are where to try
+adding or removing plastic. Every solved run also writes a 3D version you can open in a browser, turn round and
+cut open. Here's one of my bungee hooks:
 
 ![A bungee hook in the 3D view, with the pull, a hot spot and a box where plastic would help.](docs/images/bungee_hook_3d.png)
 
 ## With an agent
 
-Hand your agent [SKILL.md](SKILL.md). It points into [docs/](docs/) for the rest. Start with `layerwise inspect`,
-then write the case, check support and load placement with `--dry-run`, solve it, change one thing and use
-`layerwise compare`. Check the picture before solving: it is easy to put the load on the underside of a shelf.
+Hand your agent [SKILL.md](SKILL.md). It's short and points into [docs/](docs/) for the rest. The loop is:
+look at the mesh with `layerwise inspect`, write a case saying how the part is held and loaded, check it
+with `--dry-run`, run it, change one thing, run `layerwise compare`. Look at the picture before solving.
+It's easy to put the load on the underside of a shelf by accident.
 
 ![Where the screw, the wall and the load landed on the L-bracket.](docs/images/l_bracket_setup.png)
 
@@ -102,26 +104,35 @@ roughly half the strength along them. [How it works](docs/how-it-works.md) expla
 
 ## How much to believe it
 
-For the L-bracket, the two solvers agreed to seven digits on displacements and stresses in the
-same-mesh check with [CalculiX](http://www.calculix.de). The [validation notes](validation/) also
-show what happened when the mesh and supports changed. Just changing which cells we checked
-near the wall took the shelf bracket from 945 N to 477 N.
+The sums are right. Given the same mesh of the L-bracket, layerwise and [CalculiX](http://www.calculix.de)
+agree to seven digits. Whether the model is right is another matter. The [validation notes](validation/)
+show how much the setup moves the answer: changing which cells we check near the wall took the shelf
+bracket from 945 N to 477 N.
 
-I haven't checked the predictions against a real part breaking yet. I'm working on a test rig.
-For now, use layerwise to compare designs and check how sensitive the ranking is to the setup.
-Moving the grid changed predicted failure loads by up to 16% in one set of tests. Measure that
-sensitivity with `--grid-shift` before judging small changes. The model doesn't cover impact, fatigue,
-heat or creep. A screw pulling through is only checked if you model the screw as its own part, as the
-[screw plate](examples/screw_plate/) does. Don't use the results as load ratings.
+I haven't broken a real part against a prediction yet. I'm building a test rig. Until then, use layerwise
+to compare designs, not to rate them. Sliding the grid a fraction of a cell moved the predicted failure
+load by 11 to 17% on a bungee hook, a tyre lever and a wall hook, so run the first version of a design
+with `--grid-shift` and don't believe a gain smaller than the spread it reports. The model doesn't cover
+impact, fatigue, heat or creep. A screw pulling through is only checked if the screw is its own part, as
+in the [screw plate](examples/screw_plate/). Don't use the numbers as load ratings.
 
 ## Materials
 
 PETG ships with layer figures from Igor at [MyTechFun](https://www.mytechfun.com), who has tested more filament than
-I'll ever print. His full table is for [Patreon](https://www.patreon.com/mytechfun) supporters. Install the importer with `python -m pip install -e ".[unlock]"`. Then `layerwise
-materials import <workbook.xlsx>` loads it on your own machine. Without it, PLA, ABS, ASA, PC, PCTG, nylon and the
-carbon-filled ones run on the makers' datasheets, with an estimated correction based on PETG tests.
+I'll ever print. His full table is for his [Patreon](https://www.patreon.com/mytechfun) supporters. If you're one,
+this loads it on your own machine:
+
+```sh
+python -m pip install -e ".[unlock]"
+layerwise materials import <workbook.xlsx>
+```
+
+Without it, PLA, ABS, ASA, PC, PCTG, nylon and the carbon-filled ones run on the makers' datasheets, marked
+down by how far PETG prints fall short of PETG's own sheet.
 
 ## Examples
 
-[examples/](examples/) has thirteen parts: two brackets of ours, a range of published MakerWorld models, and a couple
-of my hooks. The examples README lists sources and licences. The MIT licence covers the code. The models keep their own licences.
+[examples/](examples/) has fourteen parts: two brackets and a screw plate made for this repo, two of my hooks
+and my carabiner from MakerWorld, and eight of other people's MakerWorld models. The
+[examples README](examples/README.md) gives each one's source and licence. The MIT licence covers the code.
+The models keep their own.
