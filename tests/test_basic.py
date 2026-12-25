@@ -91,7 +91,7 @@ def test_two_parts_bear_on_each_other():
     base = np.nonzero((X[:, 2] < 1e-9) & ~top)[0]; mid = np.nonzero(top & (np.abs(X[:, 0] - 20) < 1e-9) & (X[:, 2] > 15.9))[0]
     F = np.zeros(3 * M.nn); F[3 * mid + 2] = -200.0 / len(mid); M.find_pairs(); M.tangent = 0.0
     u = M.solve(np.concatenate([3 * base + d for d in range(3)] + [3 * mid, 3 * mid + 1]), F, tol=1e-9)
-    joint = abs(M.R[[b for a, b, _ in M.pairs]].sum()); ends = top & (X[:, 0] < 1e-9) & (X[:, 2] < 10.1)
+    joint = abs(M.C[[b for a, b, _ in M.pairs]].sum()); ends = top & (X[:, 0] < 1e-9) & (X[:, 2] < 10.1)
     assert 0 < M.closed.sum() < len(M.pairs) and joint == pytest.approx(200, rel=1e-3) and u[3 * np.nonzero(ends)[0] + 2].mean() > 0    # bears on the inner edges, lifts at the ends
 
 @needs_core
