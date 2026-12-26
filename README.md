@@ -59,8 +59,8 @@ That hangs 100 N, about 10 kg, from the shelf hole of a 60 mm bracket and prints
 
 ```
 build x (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 111.5 N (89.7-126.5), between layers, 6.8 N/g, sag 10.2209 mm at 100.0 N
-build y: 18.87 g, first failure 224.6 N (224.6-224.6), in-layer, 11.9 N/g, sag 8.0491 mm at 100.0 N
-  WARNING: bends 13.4 degrees at the applied load, 30.1 by failure. A linear model is good to about 20, so the failure load is rough.
+build y: 18.87 g, first failure 209.5 N (209.5-209.5), in-layer, 11.1 N/g, sag 8.0491 mm at 100.0 N
+  WARNING: bends 13.4 degrees at the applied load, 28 by failure. A linear model is good to about 20, so the failure load is rough.
 build z (NEEDS SUPPORTS: 1558 mm2 of overhang): 16.45 g, first failure 100.6 N (81.0-114.1), between layers, 6.1 N/g, sag 9.8792 mm at 100.0 N
 ```
 
@@ -75,7 +75,7 @@ calculation that assumes small movements, so the exact figures deserve little we
 
 `--no-slice` estimates the walls and infill. For a closer look, install Rust, run
 `(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer or PrusaSlicer
-on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 214 and 97 N.
+on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 202 and 97 N.
 The solver reads the toolpaths but still treats sparse infill as a region of reduced stiffness.
 
 ### What does a brace buy you?
@@ -93,8 +93,8 @@ layerwise compare bare/results.json braced/results.json
 
 | PETG, y up, 1 mm grid | Mass | Sag at 100 N | Predicted failure |
 |---|---:|---:|---:|
-| Without brace | 19.50 g | 16.2 mm | 184 N |
-| With brace | 23.15 g | 3.7 mm | 253 N |
+| Without brace | 19.50 g | 16.2 mm | 172 N |
+| With brace | 23.15 g | 3.7 mm | 250 N |
 
 For another 3.65 g the brace cuts the calculated sag by about three quarters. The unbraced deflection
 is well outside what this model can be trusted to predict accurately. That's the version to test first.

@@ -40,4 +40,4 @@ if __name__ == "__main__":
     print(f"\nMeasured: maximum load {show('load')} N, bending strength {show('strength')} MPa, modulus {show('modulus_64')} MPa on the 64 mm span;"
           f"\n{show('defl_50')} mm at 1.25 kg on the 50 mm span, modulus {show('modulus_50')} MPa.")
     A = 39.27; print(f"\nShear pin, load / {A} mm2 against the card: upright S x area = {m['S'] * A:.0f} N, measured {show('pin_upright')} N; flat Sp x area = {m['Sp'] * A:.0f} N, measured {show('pin_flat')} N."
-                     f"\nThe in-layer check does not use Sp. It holds the largest principal tension against Xt, and in pure shear that is the shear stress, so shear within the layer alone would pass up to Xt x area = {m['Xt'] * A:.0f} N.")
+                     "\nThe in-layer check holds shear within a layer against that Sp (issue 125), so the flat pin tests the figure it uses.")

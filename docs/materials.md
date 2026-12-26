@@ -6,7 +6,7 @@ its source. Each result carries `material_source`. There are three levels, best 
 1. **The user's own figures**: `"material": {...}` in the case, all eight of the first rows below, or
    `{"base": "PETG", "Xt": 50, "rho": 1.27}`: that family's figures with the ones given put in their place (a
    datasheet gives two or three, not eight). Only the figures given change: `Zt` and `S` stay the family's and do
-   not follow a new `Xt`. `material_source` then names the family and the figures replaced.
+   not follow a new `Xt`; `Sp` does. `material_source` then names the family and the figures replaced.
 
    | key | unit | what it is |
    |---|---|---|
@@ -18,6 +18,7 @@ its source. Each result carries `material_source`. There are three levels, best 
    | `Zt` | MPa | tensile strength across the layers, as printed (well under a datasheet's Z tensile) |
    | `S` | MPa | shear strength between layers |
    | `rho` | g/cm3 | density, as a datasheet gives it (PETG is 1.25, not 0.00125) |
+   | `Sp` | MPa | optional: shear strength in the layer. Left out, it is `Xt / sqrt(3)` (von Mises) |
    | `Ey`, `Yt`, `Sy` | MPa | optional, used only with `"bead": true`: stiffness, tensile and shear strength between neighbouring beads in one layer. Left out, they are `Ez`, `Zt`, `S` |
 
    Both kinds of dict take density in g/cm3. A printed-material `rho` under 0.02 is read as g/mm3, the unit before

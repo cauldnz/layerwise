@@ -28,10 +28,11 @@ BEAD = (("Ey", "Ez"), ("Yt", "Zt"), ("Sy", "S"))                             # a
 
 def override(m, over):
     """A family's dict with some figures replaced (`over`, rho in g/mm3). Nothing else moves with them, except that an
-    across-bead figure not given follows its across-layer one, as it does in the family."""
-    m = _materials.Material(m, **over); m["provenance"] = dict(m.get("provenance", {}), **{k: "the case's own figure" for k in over})
+    across-bead figure not given follows its across-layer one, and in-layer shear strength its tensile one, as in the family."""
+    was = m.get("Sp", 0) / m["Xt"]; m = _materials.Material(m, **over); m["provenance"] = dict(m.get("provenance", {}), **{k: "the case's own figure" for k in over})
     for k, z in BEAD:
         if z in over and k not in over: m[k] = m[z]; m["provenance"][k] = f"= {z}, the case's own figure"
+    if "Xt" in over and "Sp" not in over and was: m["Sp"] = was * m["Xt"]; m["provenance"]["Sp"] = f"{was:.3f} x Xt, the case's own figure"
     m["source"] = f"{m['source']}, with the case's own {', '.join(over)}"; m["overrides"] = over; return m
 
 
@@ -63,7 +64,7 @@ def resolve_material(mat=None, log=None):
         if lacks: raise ValueError(f'material: the "isotropic" dict lacks {_keys(lacks)}. It takes "E" (MPa), "nu", "rho" (g/cm3) and, to have it checked, "strength" (MPa).')
         if "base" in mat: raise ValueError('material: "base" starts from a printed family, so it cannot go with "isotropic"')
         X = float(mat.get("strength", math.inf)); return _materials.Material(mat, Ep=mat["E"], Ez=mat["E"], Gz_factor=1.0, Xt=X, Zt=X, S=X, rho=mat["rho"] * 1e-3 if mat.get("rho") is not None else None, source="the case's own figures")
-    mat = dict(mat); figures = REQUIRED + tuple(k for k, _ in BEAD)
+    mat = dict(mat); figures = REQUIRED + ("Sp",) + tuple(k for k, _ in BEAD)
     if mat.get("rho") is not None:
         if mat["rho"] < 0.02 and log: log(f'material: "rho": {mat["rho"]:g} is read as g/mm3, the unit before this version ({1000 * mat["rho"]:g} g/cm3). Give "rho" in g/cm3.')
         if mat["rho"] >= 0.02: mat["rho"] *= 1e-3
@@ -388,7 +389,9 @@ class Model:
         """Stress at each element's centre, turned into the element's own print axes, and the two strength indices.
         mats: one material per part to take the strengths from (default: the parts' own).
         Between layers: sqrt((tension across the layers / Zt)^2 + (shear on the layer plane / S)^2).
-        In the layer, no bead direction: largest in-layer principal tension / Xt. With one: the larger of tension along
+        In the layer, no bead direction: the larger of principal tension / Xt and shear / Sp. The shear is sqrt(-s1 s2), that on
+        the plane with no direct stress across it, as in a shear pin: there is none without tension one way and compression the
+        other, so plain compression stays unchecked, as it is between layers (issue 125). With a bead: the larger of tension along
         the bead / Xt and sqrt((tension across the bead / Yt)^2 + (shear between beads / Sy)^2).
         An isotropic part: largest principal tension / its strength, reported as fi_in; 0 if it gave no strength."""
         B = B_at((0, 0, 0), self.h); eps = u[self.dofs] @ B.T; sig = np.einsum("eij,ej->ei", self.Dc[self.ecls], eps)
@@ -397,7 +400,8 @@ class Model:
         L = np.einsum("eji,ejk,ekl->eil", R, T, R); sa, sb, sab, sn = L[:, 0, 0], L[:, 1, 1], L[:, 0, 1], L[:, 2, 2]; tau = np.hypot(L[:, 0, 2], L[:, 1, 2])
         s1 = (sa + sb) / 2 + np.hypot((sa - sb) / 2, sab); s2 = (sa + sb) / 2 - np.hypot((sa - sb) / 2, sab)
         ms = mats or [q["mat"] for q in self.parts]; get = lambda k, alt=None: np.array([m.get(k, m[alt]) if alt else m[k] for m in ms])[self.ebody]
-        fi_in = np.where(self.aligned, np.maximum(np.maximum(sa, 0) / get("Xt"), np.hypot(np.maximum(sb, 0) / get("Yt", "Zt"), sab / get("Sy", "S"))), np.maximum(s1, 0) / get("Xt"))
+        shear = np.array([m.get("Sp") or m["Xt"] * _materials.VON_MISES for m in ms])[self.ebody]
+        fi_in = np.where(self.aligned, np.maximum(np.maximum(sa, 0) / get("Xt"), np.hypot(np.maximum(sb, 0) / get("Yt", "Zt"), sab / get("Sy", "S"))), np.maximum(np.maximum(s1, 0) / get("Xt"), np.sqrt(np.maximum(s1, 0) * np.maximum(-s2, 0)) / shear))
         fi_il = np.hypot(np.maximum(sn, 0) / get("Zt"), tau / get("S")); iso = np.array([bool(m.get("isotropic")) for m in ms])[self.ebody]
         if iso.any(): fi_in[iso] = np.maximum(np.linalg.eigvalsh(T[iso])[:, -1], 0) / get("Xt")[iso]; fi_il[iso] = 0
         return dict(sig=sig, fi_in=np.where(self.isshell, fi_in, 0), fi_il=np.where(self.isshell, fi_il, 0), s1=s1, s2=s2, sn=sn, tau=tau)

@@ -1194,3 +1194,16 @@ def test_compare_page_carries_the_setup_warning(tmp_path, capsys):
     capsys.readouterr(); assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side")]) == 0
     out = capsys.readouterr().out; assert out.count("acts another way") == 3 and out.index("acts another way") < out.index("build x")
     for ax in "xyz": page = (tmp_path / "side" / f"compare_build_{ax}.html").read_text(); assert "acts another way" in page and f"build {ax}  " in page and "first failure, N" in page
+
+def _sheared(mat, a, b, g=0.01):
+    """A solid cube, z up, its outside moved so that the stress is one in-layer component: shear for a != b, a plain pull or squeeze along a for a == b."""
+    M = fea.Model(np.ones((6, 6, 6), int), (0, 0, 0), 1.0, 2, mat=mat, sym_y=False, solid_print=True, log=lambda *a: None); X = M.X
+    out = np.any((X < 1e-9) | (X > 6 - 1e-9), 1); ub = np.zeros(3 * M.nn); ub[a::3] = np.where(out, g * X[:, b], 0); n = np.nonzero(out)[0]
+    u = M.solve(np.concatenate([3 * n + d for d in range(3)]), np.zeros(3 * M.nn), ubar=ub, tol=1e-10); return M, M.indices(u)
+
+def test_shear_within_a_layer_fails_at_the_shear_strength(tmp_path):
+    """Issue 125: in pure in-layer shear the largest tension equals the shear, so the check passed it up to the tensile strength, 1.7 times too far."""
+    for mat, Sp in (("PETG", 48 / 3 ** 0.5), (dict(base="PETG", Xt=60), 60 / 3 ** 0.5), (dict(base="PETG", Sp=20), 20), (dict(OWN, rho=1.25), OWN["Xt"] / 3 ** 0.5)):
+        for g in (0.01, -0.01): M, r = _sheared(mat, 0, 1, g); assert np.abs(r["sig"][:, 3]) / r["fi_in"] == pytest.approx(Sp, rel=1e-6)          # either way round
+    M, r = _sheared("PETG", 0, 0); assert r["s2"].min() > 0 and r["fi_in"] == pytest.approx(r["s1"] / M.mat["Xt"], rel=1e-9)              # a plain pull is still held against Xt alone
+    M, r = _sheared("PETG", 0, 0, -0.01); assert r["fi_in"].max() == 0                                                               # squeezing is not checked, as between layers

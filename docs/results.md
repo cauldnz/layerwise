@@ -38,7 +38,7 @@
   Past the limit at the applied load, the sag is rough, and so is a failure load at or above it. Past it only at the
   failure load, the sag stands and the failure load is rough. With `load_cases` it names the case that bends most. The run prints it under the summary line.
   `compare` repeats it as a note and keeps its verdicts: a frame shaped like the strut bracket is 7% out at 40 degrees,
-  and the brace adds 38%.
+  and the brace adds 45%.
   [How it works](how-it-works.md#when-a-result-can-be-scaled) has the figures behind the limit.
 - `strength.median.first_failure_N` is an estimate based on the checked cells. The solver takes
   the 99.8th percentile of positive failure indices separately for in-layer and between-layer failure.
