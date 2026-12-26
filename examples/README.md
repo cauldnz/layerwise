@@ -25,16 +25,14 @@ the hole printing 6 walls and solid infill. PETG, 3 walls, 15 % infill, 0.5 mm g
 
 | | Plain | With the modifier |
 |---|---|---|
-| Sliced (Bambu Studio 2.9.2) | 543.6 N, 5.60 g, sag 0.20 mm, 40 min | 664.7 N, 6.04 g, sag 0.16 mm, 44 min |
+| Sliced (Bambu Studio 2.9.2) | 529.6 N, 5.60 g, sag 0.21 mm, 40 min | 646.0 N, 6.04 g, sag 0.16 mm, 44 min |
 | Estimate (`--no-slice`) | 607.1 N, 6.13 g | 728.1 N, 6.36 g |
 
 So 0.44 g and four minutes buy about 22 % more strength. Both runs warn that the highest stress is in the layer
-skipped where the plate bears on the wall. Run with the wall as a solid block in contact instead of a push-only
-support, the estimate gives 624 and 735 N, so that skipped layer does not change the answer here; it takes ten times
-as long.
-
-The sliced row and the solid-wall figures are from before 26 December 2026, when the sideways tie between a sliding pair stopped scaling
-with the stiffer part (issue 92). That moved the plain estimate from 619 to 607 N and left the modifier's alone.
+skipped where the plate bears on the wall. To check that layer, the wall can be a solid block in contact instead of a
+push-only support: a 40 x 40 x 6 mm steel fixture with a 4.5 mm hole for the screw, held at its back. The estimate
+then gives 594.0 N plain and 705.5 N with the modifier, 2 to 3 % lower than the table, so the skipped layer makes
+little difference here. That run takes more than ten times as long.
 
 ## Twist-lock carabiner: CC BY-NC 4.0, not MIT
 
@@ -100,7 +98,7 @@ and infill of their posted profiles. As above: predictions, not load ratings. Sl
 
 | Case | Load case | Predicted first failure |
 |---|---|---|
-| `wall_hook/case.json` | `wall_hook`: back face bonded, 100 N hung 15 mm out, 0.75 mm grid | 340 N on its side (x up), 343 N (y up), 188 N flat on its back (z up) (estimate: 358, 333, 205 N) |
+| `wall_hook/case.json` | `wall_hook`: back face bonded, 100 N hung 15 mm out, 0.75 mm grid | 340 N on its side (x up), 344 N (y up), 188 N flat on its back (z up) (estimate: 358, 333, 205 N) |
 | `spool_holder/case.json` | `cantilever_arm`: plate bonded, 100 N spread along the top of the arm, 1.5 mm grid | 1442 N (x up), 1286 N (y up), 691 N standing up (z up) (estimate: 1559, 1580, 812 N) |
 | `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 543 N, in-layer (estimate: 527 N) |
 | `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 20.9 N, in-layer (estimate: 21.8 N). The slicer fills the clip with walls: no sparse infill at all |
@@ -111,6 +109,6 @@ and infill of their posted profiles. As above: predictions, not load ratings. Sl
 | `bungee_hook/case.json` | `j_hook`: hung on a 23 mm bar, 150 N on the collar's back face where the knot bears, 6 walls, 50 % infill, 0.75 mm grid. `keep` marks the tongue and the hook's return arm and tip | 484 N flat as printed (z up), in-layer; 366 N (x up) and 293 N (y up), between layers, both needing supports (estimate: 485, 355, 280 N) |
 | `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 231 N tug, 609 N down, in-layer. x up: 151 and 526 N. y up: 138 and 298 N, between layers. x and y need supports (estimate: z 228/640, x 179/561, y 147/317 N) |
 
-Check the shower hook's excluded region before interpreting these figures. The run warns that the hardest-worked plastic is in the zone skipped beside the
-panel (1.4 to 3.1 times the reported limit), and the same hook resting on a glass block by contact gave 283 N tugged and
-629 N down on its side ([validation/README.md](../validation/README.md)). Use the case to rank orientations and changes.
+Check the shower hook's excluded region before interpreting these figures. With x up and the load straight down, the run warns that the
+hardest-worked plastic is in the zone skipped beside the panel (1.7 times the reported limit). The same hook resting on a glass block
+by contact gave 283 N tugged and 629 N down on its side ([validation/README.md](../validation/README.md)). Use the case to rank orientations and changes.
