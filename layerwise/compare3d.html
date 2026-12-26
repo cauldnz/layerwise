@@ -18,6 +18,7 @@ pre{margin:6px 0 0;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;overflow:
 "use strict";
 const D = /*DATA*/null;
 const $ = id => document.getElementById(id); $("title").textContent = D.title; $("text").textContent = D.text;
+if (D.text.includes("WARNING")) $("tab").firstElementChild.textContent = "Table (with a warning)";   // the table starts folded
 // Each pane is the run's own 3D view. This is added to it: it reports the camera, colouring and cut whenever the pane redraws, and takes them from the other pane.
 const stacked = matchMedia("(max-width:760px)").matches, HOOK = name => `<script>(() => { const me = ${JSON.stringify(name)}, home = ctr.slice(), draw0 = draw; let quiet = false, sent = "";
   $("title").textContent = me + ": " + D.title; if (me == "B" && ${stacked}) $("bar").style.display = "none";     // stacked on a phone: one set of controls drives both

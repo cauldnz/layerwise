@@ -48,7 +48,7 @@ RATIOS = [
     ("defl_60s_ratio_5kg", "ratio", "bending deflection at 60 s / at 1 s, 5 kg (one-minute creep)", _r('5kg 60"', '5kg 1"')),
     ("defl_60s_ratio_10kg", "ratio", "bending deflection at 60 s / at 1 s, 10 kg (one-minute creep, higher stress)", _r('10kg 60"', '10kg 1"')),
     ("defl_nonlin_10kg", "ratio", "deflection at 10 kg / (8 x deflection at 1.25 kg), both at 1 s (1 = linear)", lambda d: d['10kg 1"'] / (8 * d['1,25kg 1"'])),
-    ("creep_day1_ratio", "ratio", "creep reading day 1 / day 0 (the reading's zero is not documented: rank families, nothing more)", _r("Creep Day1", "Creep Day0")),
+    ("creep_day1_ratio", "ratio", "creep reading day 1 / day 0 (rank families, nothing more: the reading holds an undocumented offset, near 11 mm by its fit to the bending deflections, so this is not a sag ratio)", _r("Creep Day1", "Creep Day0")),
     ("creep_day5_ratio", "ratio", "creep reading day 5 / day 0 (tests from 2024-10)", _r("Creep Day5", "Creep Day0")),
     ("bend_tensile_ratio", "ratio", "bending strength (MPa) / tensile_mpa (newer tests only)", lambda d: d["Bending Strength"] / (d["Tensile (kg)"] * G / A_TENS)),
 ]

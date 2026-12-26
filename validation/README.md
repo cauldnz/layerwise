@@ -225,7 +225,50 @@ Not yet checked against CalculiX: a gap closing within one part (tested only aga
 tie that stops loose parts drifting, and natural frequencies with contact pairs or a push-only patch held (they run;
 no comparison was made). Lumped against consistent mass has only the bar formula above behind it.
 
-The failure predictions have not been checked against physical break tests.
+The failure predictions have not been checked against a break test of a printed part. The next section compares them
+with test bars.
+
+## MyTechFun's bending bar and shear pin (26 December 2026)
+
+`mytechfun_check.py` runs MyTechFun's PETG bending bar as a case and holds the result against his measured medians
+(mytechfun.com; family medians and quartiles only). His pieces are solid, so no wall or infill estimate is involved.
+
+**What is independent.** The layer strengths in the PETG card are his upright / flat ratios, so his tensile and
+layer-adhesion bars would test nothing. His bending strength and stiffness feed nothing for PETG: in-layer strength
+(48 MPa) and modulus (1790 MPa) are Bambu's datasheet figures. His own tensile median is 48.8 MPa (n = 37), so the
+source of the strength does not affect the comparison.
+
+**What is known of the test.** The bar is 80 x 10 x 4 mm (mytechfun.com/pla/). The page gives no span. The workbook
+does, by its own arithmetic: bending strength over maximum load is 0.600 on all 50 filaments that have both, which is a
+64 mm span on this bar, and flexural modulus times deflection is the constant of a 50 mm span with 1.25 kg on 236 of
+243. Assumed: the bar is printed flat, and the supports and loading nose are lines.
+
+| Solid bar, z up, PETG | First failure, 64 mm span, N | Governs | Modulus from the sag, 64 / 50 mm span, MPa |
+|---|---|---|---|
+| layerwise, 1 mm grid | 113 | in-layer | 1821 / 1803 |
+| layerwise, 0.5 mm grid | 94.1 | in-layer | 1778 / 1759 |
+| layerwise, 0.33 mm grid | 89.5 | in-layer | 1769 / 1750 |
+| Beam formula with the card's 48 MPa and 1790 MPa | 80 | | 1790 |
+| Measured: median (middle half, filaments) | 135.6 (134.7 to 138.1, n = 5), maximum load | | 2086 (2064 to 2110, n = 5) / 1535 (1377 to 1641, n = 31) |
+
+**Strength.** The bar carried 1.44 times the 0.5 mm prediction and 1.7 times the beam formula. The two are different events:
+the prediction is the load at which the outer fibre reaches the tensile strength, the measurement is the highest load
+the bar took. A ductile bar goes on taking load as it yields inwards, and yielding right through a rectangular section
+accounts for 1.5 of the 1.7; the rest is not explained here. First failure in bending is therefore low for solid PETG. The grid works the other way: stress is
+read at cell centres, so with four cells through the thickness the answer is 41% above the formula, with eight 18%,
+with twelve 12%.
+
+**Stiffness.** His two tests disagree with each other: on the same five filaments the 64 mm test gives a modulus 1.29 times
+the hand-loaded one. The datasheet's 1790 MPa lies between them, 14% under one and 17% over the other. Sag stays on
+the datasheet modulus.
+
+**Shear pin, by hand.** A 5 mm pin in double shear, 39.27 mm2. No case is run: the load goes in at sharp edges, where a
+voxel model gives a peak set by the grid. The layer-plane shear strength in the card (22.6 MPa) gives 886 N for the upright
+pin against 899 N measured (670 to 999, n = 22). Only the level is a test here, since the upright / flat ratio is
+his; it rests on taking in-layer shear strength as tensile / sqrt(3), which gives 1088 N for the flat pin against
+1163 N (1103 to 1259, n = 37). The in-layer check does not use that figure. It holds the largest principal tension
+against the tensile strength, so shear acting only within the layer would pass up to 48 MPa, 1.6 times the flat pin's
+measured 29.6 MPa.
 
 ## Guard rails (20 December 2026)
 
@@ -403,3 +446,42 @@ removal when that case runs alone and is not once a tip load is run with it.
 **The contact run that used to stall** (issue #36). The shower hook on its glass block, 48,235 elements: the tug case
 now settles in 18 passes and 67 s, and straight down in 47 s. The same case was stopped by hand after 12 minutes
 before the pass loop was changed to stop going round in circles (#56); which change cured it was not isolated.
+
+## Cells across a section (26 December 2026)
+
+What six cells across the thinnest section buys (issue 121, `cells_check.py`). An 80 x 8 x 4 mm cantilever, solid and
+isotropic, loaded at the tip, sag against beam theory with shear (2.004 mm). In the last two columns the 4 mm is n + 0.4
+or n + 0.6 cells, so the grid rounds it down to n or up to n + 1, and the 8 mm width rounds too.
+
+| Cells across, n | Whole number of cells | n + 0.4 | n + 0.6 |
+|---|---|---|---|
+| 1 | -35% | +65% | -52% |
+| 2 | -13% | +45% | -37% |
+| 3 | -7% | +32% | -28% |
+| 4 | -4% | +25% | -23% |
+| 6 | -2% | +17% | -16% |
+| 8 | -2% | +13% | -13% |
+
+The elements are close by four cells. Rounding the thickness to the grid is the larger error and falls only as
+one over the cell count, so `suggested_h` divides the section exactly. That helps a section lying along an axis with a
+face on the grid. It cannot help a slanted or curved one, or one whose faces start between grid lines, such as the tyre
+lever's 6.5 mm stem (solid, z up, 50 N, four grid positions):
+
+| h, mm | Cells across | Sag, mean, mm | Lowest and highest, mm |
+|---|---|---|---|
+| 3.25 | 2.0 | 23.8 | 15.1, 31.4 |
+| 2.17 | 3.0 | 20.1 | 13.2, 24.0 |
+| 1.63 | 4.0 | 20.0 | 14.3, 23.0 |
+| 1.08 | 6.0 | 20.6 | 17.1, 25.1 |
+| 0.75 | 8.7 | 20.2 | 16.2, 22.4 |
+| 0.54 | 12.0 | 20.0 | 19.5, 20.9 |
+
+The mean settles by three cells. One run does not: at six cells it can still be 20% out, which `--grid-shift` shows.
+
+## How far a linear solve can be trusted to bend (26 December 2026)
+
+`large_deflection_check.py`, issue #122. The exact curve of a thin elastic
+line against the linear answer, for a straight arm and for a bracket with a leg 0.5, 1 and 1.5 times its arm. It needs no
+CalculiX. The straight arm agrees with the elliptic integrals to five decimals. At 20 degrees of rotation the true sag is
+0.95 to 1.11 of the linear one and the true failure load 0.87 to 1.03 of it, which is where `large_deflection` is set. The
+table is in [how it works](../docs/how-it-works.md#when-a-result-can-be-scaled).

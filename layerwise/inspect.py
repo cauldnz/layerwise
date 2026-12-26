@@ -1,6 +1,7 @@
 """Look at a mesh before writing a case: bounds, holes on each outer face, three labelled views."""
 import numpy as np, scipy.ndimage as ndi, matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from .voxelise import load, voxelise
+from . import sections, fea
 
 def holes(solid, lo, h, depth=2.0, rmin=0.8, rmax=8.0):
     """Round holes opening on each bounding face: centre in mesh coordinates, diameter at the face."""
@@ -8,7 +9,7 @@ def holes(solid, lo, h, depth=2.0, rmin=0.8, rmax=8.0):
     for a in range(3):
         o = [i for i in range(3) if i != a]
         for side in ("min", "max"):
-            slab = np.take(solid, range(d) if side == "min" else range(solid.shape[a] - d, solid.shape[a]), axis=a).any(a)
+            slab = np.take(solid, range(min(d, solid.shape[a])) if side == "min" else range(max(solid.shape[a] - d, 0), solid.shape[a]), axis=a).any(a)
             lab, n = ndi.label(ndi.binary_fill_holes(slab) & ~slab)
             for i in range(1, n + 1):
                 ii, jj = np.nonzero(lab == i); r = (len(ii) * h * h / np.pi) ** 0.5
@@ -20,7 +21,8 @@ def holes(solid, lo, h, depth=2.0, rmin=0.8, rmax=8.0):
 def inspect(path, obj=None, recentre=False, png=None):
     mesh, info = load(path, obj, recentre); size = mesh.bounds[1] - mesh.bounds[0]; h = float(np.clip(size.min() / 40, 0.3, 0.75))
     solid, lo = voxelise(mesh, h); info.update(size_mm=size.round(2).tolist(), volume_cm3=round(float(mesh.volume) / 1000, 2), watertight=bool(mesh.is_watertight),
-                                               thinnest_extent_axis="xyz"[int(size.argmin())], holes=holes(solid, lo, h), suggested_h=round(float(np.clip(size.max() / 110, 0.5, 2.0)), 2))
+                                               thinnest_extent_axis="xyz"[int(size.argmin())], holes=holes(solid, lo, h))
+    s = sections.thinnest(mesh); info["thinnest_section"] = s; info.update(sections.suggest(s, float(solid.sum()) * h ** 3, fea.solve_rate()))     # the grid's volume: bodies that overlap count once
     try:
         from .profile import profile; info["profile"] = profile(mesh)          # slots and inside bends, with the coordinates the hook load cases ask for
     except Exception as e: info["profile"] = dict(error=f"no profile: {e}")   # a mesh that will not section cleanly still gets the rest of the report

@@ -223,6 +223,22 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
                     family=family, level=level, anchor=aname, source="MyTechFun layer ratios" + ("" if AGG == LOCAL else " (the shipped PETG row)") + f", absolute figures from {aname}", provenance=prov, warnings=warn)
 
 
+NEAR_C = 10.0                  # a service temperature this close under the limit is warned about: a rule of thumb, not a measured margin
+
+def heat_limit(m):
+    """(temperature in C, what it is) for a material dict, (None, None) with no figure. The measured limit first. A family on
+    datasheet figures has none, so its sheet's heat deflection temperature at 1.8 MPa stands in: the lower of a sheet's two."""
+    if m.get("heat_limit_C") is not None: return float(m["heat_limit_C"]), "at which a loaded MyTechFun test piece of the family first moves (median)"
+    t = TDS.get(m.get("anchor"), {}); return (float(t["hdt_18"]), f"heat deflection temperature at 1.8 MPa on the {m['anchor']} datasheet") if t.get("hdt_18") else (None, None)
+
+def heat_warning(m, temp, name="the part"):
+    """What a run says about a service temperature: a line when it is within NEAR_C of the material's limit, above it, or cannot be checked."""
+    lim, what = heat_limit(m); fam = m.get("family", "the case's own material")
+    if lim is None: return f"{name} at {temp:g} C was not checked for heat: there is no heat limit on file for {fam}."
+    if temp < lim - NEAR_C: return None
+    return f"{name} at {temp:g} C is {'at or above' if temp >= lim else 'within ' + format(NEAR_C, 'g') + ' C of'} the heat limit of {fam}, {lim:g} C ({what}). Strength and sag here are room-temperature figures, so expect a weaker, softer part."
+
+
 UNITS = dict(Ep="MPa", Ez="MPa", Ey="MPa", Xt="MPa", Zt="MPa", S="MPa", Yt="MPa", Sy="MPa", Sp="MPa", rho="g/cm3", heat_limit_C="C")
 
 def describe(m):

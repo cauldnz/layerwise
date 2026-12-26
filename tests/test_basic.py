@@ -1021,3 +1021,176 @@ def test_pictures_are_drawn_with_the_load_pointing_down():
     assert plot._turned([dict(kind="force", force_N=[0, 5, 0]), dict(kind="force", force_N=[0, 0, 100])], 0)       # the largest load decides
     fig, ax = plot.plt.subplots(); plot._fit(ax, [0, 10, 0, 5], True); assert ax.get_xlim() == (10, 0) and ax.get_ylim() == (5, 0)
     plot._fit(ax, [0, 12, 0, 6]); assert ax.get_xlim() == (12, 0); plot.plt.close(fig)                               # a later fit keeps the turn
+
+def test_service_temperature_warns_near_the_heat_limit(tmp_path):
+    """Issue 116: a service temperature is held against the family's heat limit, or the datasheet's when none was measured. Nothing else in the result moves."""
+    from layerwise import case as C, cli
+    petg, pla = materials.material("PETG"), materials._datasheet("PLA", "median", None); W = materials.heat_warning
+    assert petg["heat_limit_C"] == 66.0 and W(petg, 56 - 0.1) is None and "within 10 C" in W(petg, 56) and "at or above" in W(petg, 66)
+    assert pla["heat_limit_C"] is None and materials.heat_limit(pla)[0] == 54.0 and "datasheet" in W(pla, 60) and W(pla, 20) is None
+    assert "not checked" in W(dict(nu=0.38), 20) and "not checked" in W(materials._datasheet("PC", "median", None), 20)
+    run = lambda **k: C.run(_box_case(tmp_path, **k), str(tmp_path), log=lambda *a: None)[0]; a, b, c = run(), run(service_temp_C=20), run(service_temp_C=60)
+    assert "service_temp_C" not in a and b["service_temp_C"] == 20 and "heat_warning" not in b and "PETG" in c["heat_warning"] and c["first_failure_N"] == a["first_failure_N"] and c["sag_mm"] == a["sag_mm"]
+    assert c["heat_warning"] in cli.tail(c) and "WARNING" not in cli.tail(b)
+    with pytest.raises(ValueError, match="service_temp_C"): run(service_temp_C="hot")
+
+def test_service_temperature_of_any_load_case_reaches_the_summary(tmp_path, capsys):
+    """Issue 116: the hot load case need not be the one that governs."""
+    from layerwise import cli
+    where = dict(plane=dict(axis="x", at="max")); c = _box_case(tmp_path); c.pop("loads")
+    c["load_cases"] = [dict(name="hot", service_temp_C=70, loads=[dict(force=[0, 0, -5], where=where)]), dict(name="heavy", service_temp_C=20, loads=[dict(force=[0, 0, -50], where=where)])]
+    json.dump(c, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--quiet", "--no-slice"]) == 0
+    r = json.load(open(tmp_path / "results" / "results.json"))[0]; out = capsys.readouterr().out
+    assert r["governing_load_case"] == "heavy" and "at or above the heat limit" in r["heat_warning"] and r["heat_warning"] in out
+
+@needs_core
+def test_solid_bending_bar_against_the_beam_formula(tmp_path):
+    """Issue 116: MyTechFun's 80 x 10 x 4 mm bar on a 64 mm span (validation/mytechfun_check.py). The sag gives the card's modulus back, less
+    the little that shear takes, and first failure is the load that puts Xt at the outer fibre, read high because stress is taken at cell centres."""
+    import importlib.util
+    s = importlib.util.spec_from_file_location("mytechfun_check", os.path.join(os.path.dirname(__file__), "..", "validation", "mytechfun_check.py")); v = importlib.util.module_from_spec(s); s.loader.exec_module(v)
+    r = v.bar(0.5, 64, 100.0, str(tmp_path)); m = materials.material("PETG"); hand = 2 * m["Xt"] * 10 * 16 / (3 * 64)
+    assert 100.0 * 64 ** 3 / (4 * 10 * 64 * r["sag_mm"]) == pytest.approx(m["Ep"], rel=0.02) and r["governs"] == "in-layer" and hand < r["first_failure_N"] < 1.25 * hand
+
+def _slab(lo, hi):
+    import trimesh
+    m = trimesh.creation.box(np.subtract(hi, lo)); m.apply_translation((np.array(lo) + hi) / 2.0); return m
+
+def test_thinnest_section_is_the_one_that_carries_load():
+    """Issue 121: a throat, a plate and a round bar give their real thickness; slanted edges, a pointed tip, small raised
+    detail and the inside of overlapping bodies do not."""
+    import trimesh
+    from layerwise.sections import thinnest
+    s = thinnest(_slab((5, 0, 0), (65, 20, 7))); assert s["mm"] == 7.0 and s["across"] == "z" and s["at_mm"][2] == 3.5 and "detail" not in s
+    bone = trimesh.boolean.union([_slab((0, 0, 0), (30, 30, 20)), _slab((25, 5, 8), (55, 25, 11)), _slab((50, 0, 0), (80, 30, 20))]); s = thinnest(bone)        # a 3 mm throat between two blocks
+    assert s["mm"] == 3.0 and s["across"] == "z" and 30 < s["at_mm"][0] < 50 and s["at_mm"][2] == 9.5
+    s = thinnest(trimesh.creation.cylinder(4, 60, sections=64)); assert s["mm"] == pytest.approx(8, abs=0.05)
+    wedge = trimesh.convex.convex_hull(np.array([[x, y, z] for y in (0, 20) for x, z in ((0, 0), (50, 0), (50, 8), (12, 8))], float)); assert thinnest(wedge)["mm"] == 8.0      # comes to a sharp edge at x = 0
+    text = trimesh.boolean.union([_slab((0, 0, 0), (60, 40, 8))] + [_slab((10 + 6 * i, 15, 7), (10.8 + 6 * i, 21, 8.8)) for i in range(5)]); assert thinnest(text)["mm"] == 8.0          # raised strokes 0.8 mm wide
+    lap = trimesh.util.concatenate([_slab((0, 0, 0), (40, 20, 10)), _slab((0, 0, 9), (40, 20, 20))]); assert thinnest(lap)["mm"] == 20.0                                               # not the 1 mm the two bodies share
+    tab = trimesh.boolean.union([_slab((0, 0, 0), (100, 100, 8)), _slab((99, 45, 3), (125, 55, 5))]); s = thinnest(tab); assert s["mm"] == 8.0 and s["detail"]["mm"] == 2.0 and s["detail"]["at_mm"][0] > 100      # under 5% of the surface: given as a detail
+
+def test_inspect_suggests_h_from_the_thinnest_section(tmp_path):
+    """Issue 121: six cells across the section where that is affordable; where it is not, both figures and a plain warning."""
+    from layerwise.inspect import inspect
+    ex = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
+    r = inspect(os.path.join(ex, "l_bracket", "l_bracket.stl")); assert r["thinnest_section"]["mm"] == 6.0 and r["suggested_h"] == 1.0 and r["suggested_h_gives"]["cells_across_thinnest"] == 6.0 and "h_warning" not in r
+    assert r["suggested_h_gives"]["elements"] == pytest.approx(20100, rel=0.02) and r["h_for_six_cells"]["h"] == 1.0
+    r = inspect(os.path.join(ex, "handle", "handle.stl")); assert r["thinnest_section"]["mm"] == pytest.approx(2.92, abs=0.02) and r["suggested_h_gives"]["cells_across_thinnest"] == 3.0 and r["suggested_h_gives"]["elements"] <= 100000
+    assert r["h_for_six_cells"]["elements"] > 400000 and "gets 3.0 cells" in r["h_warning"] and "0.487" in r["h_warning"]
+    _slab((0, 0, 0), (200, 200, 1)).export(tmp_path / "sheet.stl"); r = inspect(str(tmp_path / "sheet.stl")); assert 0.7 < r["suggested_h"] < 0.8 and r["suggested_h_gives"]["elements"] <= 100000 and "h_warning" in r      # under two cells: as fine as is affordable
+
+def test_a_run_warns_when_the_thinnest_section_is_three_cells(tmp_path):
+    """Issue 121: three cells or fewer, and the result says how many."""
+    from layerwise import case as C
+    def said(h):
+        out = []; C.run(_box_case(tmp_path, h=h), str(tmp_path), log=lambda x: out.append(x), dry_run=True); return [x for x in out if "thinnest section" in x]
+    t = C.run(_box_case(tmp_path), str(tmp_path), log=lambda *a: None)[0]["thinnest_section"]; assert set(t) == {"part", "mm", "at_mm", "cells"} and t["part"] == "part"
+    assert not said(t["mm"] / 4) and "3.0 cells across" in said(t["mm"] / 3)[0]
+
+def test_large_deflection_is_measured_and_said(tmp_path):
+    """Issue 122: a run scales to the failure load as if the part never moved. It now measures how far the part turns, says so
+    past the limit, and tells a sag that is already in doubt from one that is fine at the working load."""
+    from layerwise import case as C
+    run = lambda f, **kw: C.run(_box_case(tmp_path, (80, 10, 10), loads=[dict(force=[0, 0, -f], where=dict(plane=dict(axis="x", at="max")))], **kw), str(tmp_path), log=lambda *a: None)[0]
+    a = run(1.0); per = a["rotation_deg_at_failure"] / a["first_failure_N"]
+    b = run(1.05 * C.TURN / per); assert b["rotation_deg"] == pytest.approx(1.05 * C.TURN, rel=0.02) and "at the applied load" in b["large_deflection"] and "sag" in b["large_deflection"].split(", so ")[1]
+    assert b["rotation_deg_at_failure"] == pytest.approx(b["rotation_deg"] * b["first_failure_N"] / b["applied_load_N"], rel=0.01)
+    assert np.degrees(1.5 * b["sag_mm"] / 80) == pytest.approx(b["rotation_deg"], rel=0.15)                          # an end-loaded cantilever's end turns 1.5 sag / length
+    assert C.large(3, 19.9) is None and C.large(13.4, 30.1).endswith("so the failure load is rough.") and C.large(21, 39).endswith("so sag and failure load are rough.") and C.large(24, 15).endswith("so the sag is rough.")
+
+def test_rotation_sees_a_small_arm_and_not_a_fixture():
+    """The furthest-turning place counts even when it is a sliver of the part, and a fixture's own swing does not."""
+    from layerwise import case as C
+    s = np.zeros((40, 40, 20), int); s[:, :, :14] = 1; s[:4, :4, 14:] = 2; M = fea.Model(s, (0, 0, 0), 1.0, 2, parts=[dict(build=2, mat=materials.material("PETG"), pr=fea.PRINT)] * 2, sym_y=False, log=lambda *a: None)
+    u = np.zeros((M.nn, 3)); m = M.node_body == 1; u[m] = np.cross([0, np.radians(12.0), 0], M.X[m]); assert (M.ebody == 1).mean() < 0.01
+    assert C.turned(M, u.ravel()) == pytest.approx(12.0, rel=1e-6) and C.turned(M, u.ravel(), skip=[1]) == 0
+    M = fea.Model(s > 0, (0, 0, 0), 1.0, 2, sym_y=False, log=lambda *a: None); u = np.zeros((M.nn, 3)); m = M.X[:, 2] > 14; u[m] = np.cross([0, np.radians(12.0), 0], M.X[m] - [0, 0, 14])
+    assert C.turned(M, u.ravel()) > 10                                                                               # the same arm as part of one body
+
+def test_the_large_deflection_limit_against_the_exact_curve():
+    """At the limit the linear answer is within 15% of the elastica, straight arm or bracket, and the elastica is right."""
+    import importlib.util
+    from layerwise import case as C
+    sp = importlib.util.spec_from_file_location("ld", os.path.join(os.path.dirname(__file__), "..", "validation", "large_deflection_check.py")); ld = importlib.util.module_from_spec(sp); sp.loader.exec_module(ld)
+    assert ld.elastica(1.0, 0)[:2] == pytest.approx(ld.closed_form(1.0), rel=1e-5)
+    for leg in (0, 1, 1.5): assert all(abs(v - 1) < 0.15 for v in ld.off(C.TURN, leg))
+    assert ld.off(30, 1.5)[1] < 0.9 and ld.off(30, 0)[1] > 1.05
+
+def test_compare_notes_large_deflection_and_still_judges():
+    from layerwise import compare
+    a = _res(large_deflection="bends 21 degrees at the applied load.", grid_shift={"sag_mm": 0.01, "first_failure_N": 0.01}); b = _res(sag_mm=0.5 * a["sag_mm"])
+    text = compare.compare([a], [b]); assert "note: A bends 21 degrees" in text and "note: B" not in text and "B is better on sag" in text and "extrapolation" not in text
+
+def test_load_cases_give_one_large_deflection_line(tmp_path, capsys):
+    """Several load cases, one line per orientation: the case that bends most, the others by name."""
+    from layerwise import cli
+    case = _box_case(tmp_path, (80, 10, 10)); where = dict(plane=dict(axis="x", at="max")); case.pop("loads")
+    case["load_cases"] = [dict(name=n, loads=[dict(force=f, where=where)]) for n, f in (("pull", [1, 0, 0]), ("down", [0, 0, -240]), ("up", [0, 0, 200]))]
+    json.dump(case, open(tmp_path / "case.json", "w")); assert cli.main(["run", str(tmp_path / "case.json"), "--out", str(tmp_path / "o"), "--quiet", "--no-slice"]) == 0
+    r = json.load(open(tmp_path / "o" / "results.json"))[0]; out = capsys.readouterr().out
+    assert out.count("WARNING: load case down bends") == 1 and "Also: up." in out and "pull" not in r["large_deflection"] and r["load_cases"]["pull"]["rotation_deg"] < 1
+
+# ---- issue 123: compare says what differs in the setup before the table
+
+def _arm(shift=0.0, h=1.0, turn=np.eye(3), at=(0, 0, 0), **over):
+    """The L-bracket example's setup as a run records it (dry run, so the patches are real), turned and moved as a whole."""
+    from layerwise import case as C, compare as X
+    here = os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket"); c = json.load(open(os.path.join(here, "case.json"))); c.update(h=h, build_axis="y", **over)
+    r = C.run(c, here, log=lambda *a: None, dry_run=True, shift=shift)[0]; gs = []
+    for g in r["groups"]:
+        q = X._seat(g, np.array(turn, float), np.array(at, float)); gs.append(dict(g, box_mm=q["box"].tolist(), centre_mm=q["at"].tolist(), on_faces=sorted(q["faces"]), **({"force_N": q["vec"].tolist()} if "force_N" in g else {}), **({"pushes": q["pushes"]} if "pushes" in g else {})))
+    box = np.sort(np.array([[0, 0, 0], [60, 30, 60]], float) @ np.asarray(turn).T, 0) + at
+    return _res(grid_mm=h, groups=gs, mesh=dict(volume_cm3=10.0, bounds=box.tolist()), print=dict(walls=4, line=0.45, top=5, bottom=4, layer=0.2, infill=0.15, infill_E=0.11), material="PETG")
+
+def _load(at=18, force=(0, 0, -100), z="max"): return [dict(force=list(force), where=dict(all=[dict(plane=dict(axis="z", at=z)), dict(cylinder=dict(axis="z", center=[at, 15, 0], radius=6.5))]))]
+
+def test_compare_is_quiet_about_a_setup_that_only_looks_different():
+    """Grid placement, grid size, the mesh's own origin or a quarter turn, and swapped names are not a changed setup."""
+    from layerwise import compare as X
+    a = _arm(); assert X.setup(a, a) == [] and all(X.setup(a, _arm(s)) == [] for s in (0.25, 0.5, 0.75)) and X.setup(a, _arm(h=1.25)) == []
+    moved = X.setup(a, _arm(0.5, at=(100, -40, 7))); assert len(moved) == 1 and "B's mesh sits +100 mm in x, -40 mm in y, +7.0 mm in z" in moved[0]
+    about_y = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]; turned = X.setup(a, _arm(0.5, turn=about_y)); assert len(turned) == 1 and "turned 90 degrees about y" in turned[0]     # about the build axis: still the same print
+    both = X.setup(a, _arm(turn=about_y, at=(0, 0, 50))); assert "WARNING" in both[1] and "all of this fits if B's mesh was turned 90 degrees about y" in both[-1]   # as deep as it is tall, turned and moved: its bounds cannot tell
+    over = X.setup(a, _arm(turn=[[1, 0, 0], [0, 0, -1], [0, 1, 0]])); assert "WARNING" in over[1] and "A's build y is B's build z" in over[2]                         # about another axis: build y is now another way up
+    b = json.loads(json.dumps(a)); b["groups"][0]["name"], b["groups"][1]["name"] = "x", "wall screw"; assert X.setup(a, b) == []                                    # issue 115 swapped two names
+    b = json.loads(json.dumps(a)); b["groups"][0]["box_mm"][0][0] -= 4; b["groups"][0]["centre_mm"][0] -= 2; assert X.setup(a, b) == []                              # a wall 4 mm thicker: the screw's patch grew with it
+
+def test_compare_lists_what_changed_without_warning():
+    from layerwise import compare as X
+    a = _arm(); part = dict(mass_g=1.0, material="PETG", build_axis="z")
+    b = dict(a, print=dict(a["print"], walls=6, infill=0.3, infill_E=0.29), material="PLA", mass_source="gcode", modifiers=[dict(name="ring", print=dict(walls=6))]); t = X.setup(a, b)
+    assert len(t) == 1 and all(w in t[0] for w in ("walls 4 to 6", "infill 0.15 to 0.3", "material PETG to PLA", "modifier added: ring", "B is sliced")) and "infill_E" not in t[0]
+    assert X.setup(dict(a, parts=dict(arm=part)), dict(a, parts=dict(arm=part, strut=part))) == ["What changed from A to B: part added: strut."] and "A is one part" in X.setup(a, dict(a, parts=dict(arm=part)))[0]
+    heavy = _arm(loads=_load(force=(0, 0, -200))); assert X.setup(a, heavy) == ["What changed from A to B: load 1: 100 to 200 N (sag below is scaled to A's load)."]
+    assert "WARNING" in X.setup(dict(a, scaling_warning="gap"), heavy)[0] and "solve both at one load" in X.setup(dict(a, scaling_warning="gap"), heavy)[1]          # nothing can be scaled through a gap
+    sliced = lambda f: dict(a, gcode={}, print=dict(a["print"], infill=f)); assert X.setup(sliced(0.15), sliced(0.17)) == [] and "infill" in X.setup(sliced(0.15), sliced(0.3))[0]   # the fill read back from G-code follows the shape
+
+def test_compare_warns_when_the_runs_answer_two_questions():
+    from layerwise import compare as X
+    a = _arm(); said = lambda **k: "\n".join(X.setup(a, _arm(**k))).partition("WARNING: A and B are not held and loaded the same way")[2]
+    assert "lever about the supports is 50 mm against 40 mm" in said(loads=_load(8)) and said(loads=_load(8), at=(100, 0, 0)) and "acts another way" in said(loads=_load(force=(0, 0, 100)))
+    assert "on another face (z max in A, no outer face in B)" in said(loads=_load(z=54)) and "load 2" in said(loads=_load() + _load(40))
+    c = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "l_bracket", "case.json"))); screw, wall = c["supports"]
+    assert "support 'wall' (push_only) is only in A" in said(supports=[screw]) and "holds xyz in A and xz in B" in said(supports=[dict(screw, dofs="xz"), wall, dict(screw, name="side", dofs="y")])
+    assert "support 'wall' is push_only in A and fixed in B" in said(supports=[screw, dict(name="wall", type="fixed", where=wall["where"])])
+    wide = json.loads(json.dumps(screw)); wide["where"]["all"][0]["cylinder"]["radius"] = 14; assert "covers" in said(supports=[wide, wall])
+    two = lambda g: dict(a, governing_load_case=g, load_cases=dict(down=dict(applied_load_N=100.0), tug=dict(applied_load_N=50.0))); assert X.setup(two("down"), two("down")) == [] and "'down' governs A and 'tug' governs B" in X.setup(two("down"), two("tug"))[1]
+
+def test_compare_setup_skips_what_an_older_file_lacks():
+    from layerwise import compare as X
+    a = dict(_arm(), parts=dict(arm=dict(material="PETG")), modifiers=[dict(name="ring", print=dict(walls=6))])
+    for k in ("groups", "mesh", "print", "material", "mass_source", "parts", "modifiers"): b = {q: v for q, v in a.items() if q != k}; X.setup(a, b); X.setup(b, a)
+    assert X.setup(a, {k: v for k, v in a.items() if k != "groups"})[0].startswith("note: supports and loads not checked")
+    for i in range(3):
+        for k in a["groups"][i]: b = json.loads(json.dumps(a)); del b["groups"][i][k]; assert not any(l.startswith("WARNING") for l in X.setup(a, b) + X.setup(b, a)), k
+
+def test_compare_page_carries_the_setup_warning(tmp_path, capsys):
+    """The page takes each build's block out of the printed text, setup lines and all."""
+    from layerwise import cli
+    for n, f in (("a", [0, 0, -10]), ("b", [0, 10, 0])):
+        d = tmp_path / n; d.mkdir(); json.dump(_box_case(d, build_axis="all", loads=[dict(force=f, where=dict(plane=dict(axis="x", at="max")))]), open(d / "case.json", "w"))
+        assert cli.main(["run", str(d / "case.json"), "--out", str(d / "out"), "--quiet", "--no-summary", "--no-slice"]) == 0
+    capsys.readouterr(); assert cli.main(["compare", str(tmp_path / "a" / "out" / "results.json"), str(tmp_path / "b" / "out" / "results.json"), "--out", str(tmp_path / "side")]) == 0
+    out = capsys.readouterr().out; assert out.count("acts another way") == 3 and out.index("acts another way") < out.index("build x")
+    for ax in "xyz": page = (tmp_path / "side" / f"compare_build_{ax}.html").read_text(); assert "acts another way" in page and f"build {ax}  " in page and "first failure, N" in page

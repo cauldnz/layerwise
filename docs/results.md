@@ -14,6 +14,8 @@
   orientations each it agreed with Bambu Studio's own supports every time (validation/README.md).
 - `unresolved_print_settings`: print settings thinner than one grid cell (walls, top or bottom skins). On an
   unsliced run a change to one of these may not show; `compare` warns when two runs differ in one.
+- `thinnest_section`: the thinnest section of the printed part with the fewest cells across it (`part`, `mm`, `at_mm`, `cells`), measured as
+  `layerwise inspect` does. The run warns at three cells or fewer ([case-file.md](case-file.md), `h`).
 - `slice_s`, `solve_s`, `total_s`: seconds this orientation spent in the slicer (0 when the G-code came from the
   cache or nothing was sliced), in the solver alone, and in all (reading the G-code, building the grid, the
   sensitivity sums and a `--grid-shift` or `--grid-spread` rerun included). With `load_cases` each is the sum over
@@ -28,6 +30,16 @@
 - `scaling_warning` flags contact pairs with an initial gap. Solve at each load of interest.
   A gap can close and change the stiffness, invalidating extrapolated loads and reactions.
   `compare` withholds strength and buckling verdicts for flagged cases and compares sag only at equal loads.
+- `heat_warning`: only when the case gives `service_temp_C` and it is within 10 C of the material's heat limit, above
+  it, or there is no limit to check it against.
+- `rotation_deg` and `rotation_deg_at_failure`: the furthest any place in the printed part turns, at the applied load and
+  scaled to the first-failure load. A fixture doesn't count. Each figure is averaged over a ball two cells in radius.
+- `large_deflection`: present when either of those is past 20 degrees, with a sentence saying which number is rough.
+  Past the limit at the applied load, the sag is rough, and so is a failure load at or above it. Past it only at the
+  failure load, the sag stands and the failure load is rough. With `load_cases` it names the case that bends most. The run prints it under the summary line.
+  `compare` repeats it as a note and keeps its verdicts: a frame shaped like the strut bracket is 7% out at 40 degrees,
+  and the brace adds 38%.
+  [How it works](how-it-works.md#when-a-result-can-be-scaled) has the figures behind the limit.
 - `strength.median.first_failure_N` is an estimate based on the checked cells. The solver takes
   the 99.8th percentile of positive failure indices separately for in-layer and between-layer failure.
   It divides the applied load by the larger percentile. `worst_element_N` uses the highest individual
@@ -82,6 +94,29 @@
 When comparing case files, `compare` checks the case, mesh files and any supplied G-code against cached
 inputs in `results/<case name>/`. It can't detect changes to an installed slicer, material database or solver.
 Rerun explicitly into separate directories after changing those. Passing two results files compares them as saved.
+
+Above each table `compare` prints what differs between the two setups. When nothing differs it prints nothing extra.
+
+- `What changed from A to B` lists print settings, material, parts, modifiers, the source of the mass, and changes in
+  the size of the load. These are often the point of the comparison. Sag is scaled to A's load, so a different load size
+  alone is fair to compare, except with a gap in the contact, where it is a warning.
+- `WARNING: A and B are not held and loaded the same way` lists a support or load found in one run only, a support of
+  another kind or holding other axes, a load that acts another way or on another face, and a patch that moved or changed
+  size. The verdicts still follow, but they may describe the setup and not the design. When the governing load case
+  differs, the warning says so.
+
+A patch counts as moved when it shifts more than two grid cells and more than 5% of the distance from support to load.
+A shift between the two limits is only listed. Shifts are measured between supports and loads, so a mesh exported from
+another origin, or turned by a quarter or half turn, does not warn when the saved mesh bounds show it. When they cannot,
+the warning says which turn would explain the difference. A turn that puts another side of the part on the bed
+warns. A wider wall face, a thicker plate round a screw, or a shelf that lifts its load does not. A longer arm in a
+named case does, because the load moves out with it: the longer lever is a harder question, which may be intended. A
+patch counts as resized when its area at least doubles or halves and a side changes by more than two and a half cells.
+
+The check reads `results.json` only. It cannot see contact settings, `exclude_radius`, print settings given to one part of an
+assembly, or the figures inside a custom material, because the results do not carry them. A field missing from an older file
+is skipped, and a note says when supports and loads could not be checked. With several load cases, only the governing case's
+supports and loads are compared.
 
 `compare` also writes `compare_build_<axis>.html` for each orientation the two runs share, into B's results folder or `--out DIR`.
 It is the two runs' 3D views side by side with one camera: turn, zoom, recolour or cut either and the other follows. The buttons

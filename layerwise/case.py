@@ -8,14 +8,14 @@ import copy, difflib, json, os, time, numpy as np, scipy.sparse as sp
 import scipy.ndimage as ndi
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
-from . import fea, materials, slicer, library, sensitivity, overhang, modifiers as MOD, gcode as G
+from . import fea, materials, slicer, library, sensitivity, overhang, sections, modifiers as MOD, gcode as G
 from .voxelise import voxelise, load
 
 AX = {"x": 0, "y": 1, "z": 2}
 
 SEL = {"part", "all", "plane", "box", "cylinder", "surface", "facing", "outermost"}
 KEYS = {"case": {"mesh", "object", "recentre", "parts", "h", "build_axis", "material", "print", "supports", "loads", "load_case", "buckling", "contact", "modal", "slice", "gcode", "bead",
-                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "modifiers", "name", "notes"},
+                 "exclude_radius", "exclude_bearing_only", "block_mm", "bridge_mm", "view", "keep", "modifiers", "service_temp_C", "name", "notes"},
         "print": {"line", "walls", "top", "bottom", "layer", "infill", "infill_E"}, "part": {"name", "mesh", "object", "build_axis", "material", "print", "fixture"},
         "support": {"name", "type", "where", "dofs", "pushes", "k", "exclude"}, "load": {"name", "force", "displacement", "where"}, "contact": {"clearance", "reach", "friction"},
         "modal": {"masses", "modes"}, "modifier": MOD.KEYS, "modifier print": MOD.PRINT, "mass": {"kg", "where"}, "selector": SEL, "plane": {"axis", "at", "tol"}, "box": {"min", "max"}, "cylinder": {"axis", "center", "radius", "from", "to"}}
@@ -60,6 +60,7 @@ def tidy(case, base="."):
     if "build_axis" in case: case["build_axis"] = W(case["build_axis"], ("x", "y", "z", "all", "as_sliced"), "build_axis")
     if "view" in case: case["view"] = W(case["view"], ("x", "y", "z", "all"), "view")
     if "h" in case and not (isinstance(case["h"], (int, float)) and not isinstance(case["h"], bool) and case["h"] > 0): raise ValueError(f"h: got {json.dumps(case['h'])}, takes a grid size in mm above zero")
+    if "service_temp_C" in case and (not isinstance(case["service_temp_C"], (int, float)) or isinstance(case["service_temp_C"], bool)): raise ValueError(f"service_temp_C: got {json.dumps(case['service_temp_C'])}, takes a temperature in degrees C")
     for i, q in enumerate(case.get("parts", [])):
         if "build_axis" in q: q["build_axis"] = W(q["build_axis"], "axis", f"part {i + 1}, build_axis")
     for q in [case] + case.get("parts", []):
@@ -168,6 +169,28 @@ def spots(M, r, ok, P, h, pct=99.8):
         w = lab[ei, ej, ek] == i + 1; cl.append(dict(at_mm=[round(float(v), 1) for v in M.ec[w].mean(0)], share=round(float(size[i] / max(size.sum(), 1)), 2)))
     return e, round(P / max(float(loc[e]), 1e-12), 1), loc, cl
 
+TURN = 20.0        # degrees a linear model is good to: there it is up to 13% off on failure load for the shapes in validation/large_deflection_check.py, about what moving the grid does to a hook
+
+def turned(M, u, skip=(), k=2):
+    """How far the part turns, in degrees: the largest rotation (half the curl of the displacement) at any element of a printed
+    part, averaged over a ball two cells in radius so one distorted cell does not set it. Rotation is what a linear solve leaves
+    out: the lever arm and the direction of each force relative to the plastic stay as drawn. Sag over the part's size misses a
+    hook that swings sideways and depends on how much of the part is lever (issue 122)."""
+    G = np.einsum("eia,ib->eab", u.reshape(-1, 3)[M.en], (2 * np.array(fea.OFF) - 1.0) / (4 * M.h)); w = np.stack([G[:, 2, 1] - G[:, 1, 2], G[:, 0, 2] - G[:, 2, 0], G[:, 1, 0] - G[:, 0, 1]], 1) / 2
+    g = np.mgrid[-k:k + 1, -k:k + 1, -k:k + 1]; K = ((g ** 2).sum(0) <= k * k).astype(float); top = 0.0
+    for i in np.setdiff1d(np.unique(M.ebody), list(skip)):                   # each part on its own: two that touch turn separately
+        q = M.ebody == i; at = tuple(a[q] for a in M.eijk); A = np.zeros(M.solid.shape); A[at] = 1; n = ndi.convolve(A, K, mode="constant")[at]; v = []
+        for d in range(3): A[at] = w[q, d]; v.append(ndi.convolve(A, K, mode="constant")[at] / n)
+        top = max(top, float(np.linalg.norm(v, axis=0).max()))
+    return float(np.degrees(top))
+
+def large(now, fail):
+    """The warning for a part that turns `now` degrees at the applied load and `fail` at the first-failure load, or None.
+    Which of the two is past the limit decides which number is in doubt."""
+    if max(now, fail) <= TURN: return None
+    rough = "the failure load is" if now <= TURN else "the sag is" if fail <= TURN else "sag and failure load are"
+    return f"bends {now:.3g} degrees at the applied load, {fail:.3g} by failure. A linear model is good to about {TURN:g}, so {rough} rough."
+
 def print_settings(cp, base=None):
     """The case's (or a part's) slicer settings over the defaults; infill stiffness from its density unless given."""
     pr = dict(base or fea.PRINT); pr.update(cp)
@@ -243,7 +266,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     else:
         mesh, info = load(os.path.join(base, case["mesh"]), case.get("object"), case.get("recentre", False)); solid, lo = voxelise(mesh, h, mesh.bounds[0] - shift * h if shift else None); info["volume_cm3"] = round(float(mesh.volume) / 1000, 2)
     ne = int((solid > 0).sum()); info["grid_volume_cm3"] = round(ne * h ** 3 / 1000, 2)
-    rate = 6500 * (os.cpu_count() or 2) if fea.core_path() else 850          # elements per second for one solve: measured on the examples (two threads, 15,000 to 54,000 elements), or the Python solver
+    rate = fea.solve_rate()
     again = any(s.get("type") == "push_only" for s in case.get("supports", [])) or "parts" in case or case.get("contact", {}).get("reach", 0) > 0; sec = ne / rate
     log(f"{ne} elements at h = {h} mm; about {sec:.0f} s per orientation for one solve" if sec >= 1.5 else f"{ne} elements at h = {h} mm; a second or two per orientation for one solve")
     if again: log("  a push-only support or contact between parts repeats the solve until the bearing patch settles: on the examples 3 to 20 times that, more above 50,000 elements. The first orientation's time is the guide for the rest.")
@@ -256,6 +279,11 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     builds = ["x", "y", "z"] if case.get("build_axis") == "all" else [case.get("build_axis", "z")]; out = []
     builds = ["z" if b == "as_sliced" else b for b in builds]; est = (solid, lo, pr); want = case.get("slice", True)   # sliced by default when a slicer is there
     mods = case.get("modifiers", []); pmesh = [m for m, _ in loaded] if "parts" in case else [mesh]
+    idle_part = [q.get("fixture", bool(fea.resolve_material(q.get("material", mat)).get("isotropic"))) for q in own] or [False]; thin = []        # the thinnest section of each printed part, and how many cells it gets (issue 121)
+    for m, nm, skip in zip(pmesh, names, idle_part):
+        s = None if skip or shift else sections.thinnest(m); said = sections.coarse(s, h, repr(nm) if own else "the part")
+        if s: thin.append(dict(part=nm, mm=s["mm"], at_mm=s["at_mm"], cells=round(s["mm"] / h, 1)))
+        if said: log("  WARNING: " + said)
     mod_parts = lambda q: [names.index(q["part"])] if "part" in q else list(range(len(pmesh)))          # which parts a modifier acts on
     mod_bounds = lambda q: (np.min([pmesh[i].bounds[0] for i in mod_parts(q)], 0), np.max([pmesh[i].bounds[1] for i in mod_parts(q)], 0))
     def mod_cells(shape, at):                                                # each modifier as cells of the grid whose centres lie in it
@@ -362,6 +390,10 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
                    sag_mm=round(float(np.abs(u.reshape(-1, 3)[lm] @ dirn).mean()), 4), material=kind(mat), strength={})
         lab = np.zeros(M.solid.shape, int); lab[M.eijk] = M.ebody + 1; bridge = float(case.get("bridge_mm", 10.0))                       # each printed part as it lies on its own bed
         if res_mods: res["modifiers"] = res_mods
+        if "service_temp_C" in case:                                         # a warning only: every strength and stiffness in the run is a room-temperature figure
+            res["service_temp_C"] = float(case["service_temp_C"]); hot = [materials.heat_warning(q["mat"], res["service_temp_C"], names[i] if own else "the part") for i, q in enumerate(M.parts) if i not in fixt and not q["mat"].get("isotropic")]
+            if any(hot): res["heat_warning"] = " ".join(dict.fromkeys(filter(None, hot)))
+        if thin: res["thinnest_section"] = min(thin, key=lambda q: q["cells"])
         res["overhang_area_mm2"] = round(sum(overhang.area(lab == i + 1, h, q["b"], bridge) for i, q in enumerate(M.parts) if i not in fixt), 1); res["needs_supports"] = bool(res["overhang_area_mm2"] >= overhang.NEEDS); res["needs_supports_from"] = "grid"
         if psl:                                                              # an assembly: the printed parts' supports and print times added up
             got = [(s["gcode"], q["mat"]["rho"] or 0.00124) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]
@@ -414,6 +446,8 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         res["elements_past_failure_at_quoted_load"] = int((fmax * res["strength"]["median"]["first_failure_N"] / P > 1.0).sum()); res["elements_checked"] = int(ok.sum())
         med = res["strength"]["median"]; res["first_failure_N"] = med["first_failure_N"]; res["governs"] = med["governs"]
         if not med["first_failure_N"] < 1e9: raise RuntimeError(f"build {b}: first failure came out at {med['first_failure_N']:.3g} N, which means no stress reached the checked plastic. The load is probably on a piece with no path to a support.")
+        turn = turned(M, u, fixt); res["rotation_deg"] = round(turn, 2); res["rotation_deg_at_failure"] = round(turn * x, 2)
+        if big := large(res["rotation_deg"], res["rotation_deg_at_failure"]): res["large_deflection"] = big
         if any(gap > 0 for _, _, gap in (M.pairs or [])):
             res["scaling_warning"] = (
                 "Contact includes a gap. Solve at the intended load. Closing a gap changes stiffness, "

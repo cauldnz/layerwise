@@ -24,9 +24,9 @@ run uses G-code. Otherwise it estimates walls and infill. Check the log and use 
    in the source CAD. STL has no unit metadata: layerwise treats its coordinates as millimetres, so the
    number can look plausible in the wrong units. Use the coordinates the inspector reports. Check hook
    slots and bends against the CAD if the profile is missing or ambiguous.
-2. Write `case.json` beside the mesh. Set `h` small enough for at least six cells across the thinnest
-   load-bearing section. `suggested_h` is based on the overall size and is only a starting point; it does
-   not measure a local hook throat, root or bend. A gap narrower than a cell can disappear or remain,
+2. Write `case.json` beside the mesh. Set `h` to `suggested_h`: six cells across `thinnest_section`, or
+   fewer with an `h_warning`. Check that section is the thinnest the load crosses. If the load crosses
+   `detail` or a smaller throat, use a sixth of its thickness. A gap narrower than a cell can disappear or remain,
    depending on where the grid lands. Use `"build_axis": "all"` to compare x, y and z up if orientation is
    open. Forces are totals in newtons, in mesh coordinates.
 
@@ -74,9 +74,13 @@ for model assumptions. For several loads inspect each subfolder, including the g
   buckling if relevant, and unresolved print settings. If a local limit is below the working load, a
   skipped region may govern, reactions look wrong or deflection is large, investigate before recommending.
   Solve at the actual load for gaps. Never extrapolate through a change in contact.
+- If a run warns that the part bends past 20 degrees (`large_deflection`), pass on which number it calls rough.
+  `compare` still ranks such runs. Stiffen the part before reading much into its absolute load.
 - Compare the same physical setup: material, print settings, slicer, support definition, load location and
   magnitude. Geometry can move between revisions; the fixings and contact patches still need to represent
-  the same question. Saved result files are compared as saved and are not proof that the inputs match.
+  the same question. `compare` prints what changed above each table, and a `WARNING` when supports or loads
+  differ: resolve it, or tell the user the verdicts answer two questions. It cannot see contact settings,
+  `exclude_radius`, per-part print settings or custom material figures. Check those by hand.
 - Try rotating a part failing between layers. For in-layer failure, try thickening the section or shortening
   the lever. A slicer modifier (more walls, solid infill) round a hot spot is often cheaper than
   changing the shape: see `modifiers` in case-file.md. Use the sensitivity map to choose one change. Recheck placement and rerun at the same `h`.
@@ -88,7 +92,9 @@ for model assumptions. For several loads inspect each subfolder, including the g
 
 `first_failure_N` is a 99.8th-percentile screening result, not the load at the literal first failed cell.
 It comes from linear Hex8 analysis and is sensitive to grid origin, thin members, sharp corners and the
-contact patch. The model hasn't been validated against breaking prints. It omits fatigue, creep, impact,
-heat and print defects. A fixed patch at a screw hole skips the plastic round it, so pull-through is only
+contact patch. No printed part has been broken against a prediction. The one test
+bar compared so far, solid PETG in bending, carried 1.4 times the predicted load (`validation/`): one shape, not a
+margin to rely on. The model omits fatigue, creep, impact, heat and print defects; `"service_temp_C"` in a case only
+warns near the material's heat limit. A fixed patch at a screw hole skips the plastic round it, so pull-through is only
 checked when the screw is its own part in contact with the plate (`examples/screw_plate`). Never give a
 safe load rating. Recommend physical testing where failure could hurt someone.
