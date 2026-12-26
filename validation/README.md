@@ -16,8 +16,8 @@ python examples/l_bracket/make_stl.py
 python validation/l_bracket_check.py y
 ```
 
-With the current exclusion and percentile rules, the voxel calculation alone gives **232.8, 224.6
-and 194.7 N** at 1.5, 1.0 and 0.75 mm respectively (y up, 100 N, estimated walls and infill).
+With the current exclusion and percentile rules, the voxel calculation alone gives **228.1, 209.5
+and 176.5 N** at 1.5, 1.0 and 0.75 mm respectively (y up, 100 N, estimated walls and infill).
 Sag is unchanged. The CalculiX results below belong to the earlier check.
 
 ### Original comparison
@@ -266,9 +266,25 @@ the datasheet modulus.
 voxel model gives a peak set by the grid. The layer-plane shear strength in the card (22.6 MPa) gives 886 N for the upright
 pin against 899 N measured (670 to 999, n = 22). Only the level is a test here, since the upright / flat ratio is
 his; it rests on taking in-layer shear strength as tensile / sqrt(3), which gives 1088 N for the flat pin against
-1163 N (1103 to 1259, n = 37). The in-layer check does not use that figure. It holds the largest principal tension
-against the tensile strength, so shear acting only within the layer would pass up to 48 MPa, 1.6 times the flat pin's
-measured 29.6 MPa.
+1163 N (1103 to 1259, n = 37). The in-layer check uses that shear strength since issue 125 (next section).
+
+## Shear within a layer (26 December 2026)
+
+The in-layer check used to hold only the largest tension against the tensile strength. In pure shear the two are equal, so shear passed up to 48 MPa in
+PETG, where MyTechFun's flat pin broke at 29.6 MPa (issue 125). It now also holds the shear on the plane with no direct stress across it,
+`sqrt(-s1 s2)` of the in-layer principal stresses, against `Sp`. A solid cube in pure in-layer shear fails at 27.7 MPa.
+
+Three rules were run on every shipped example, unsliced, 34 results:
+
+| Rule | Results that moved by 1% or more | Largest fall | What decided it |
+|---|---|---|---|
+| Tension, and shear on the plane with no direct stress | 4 | 7% | kept: adds shear and nothing else |
+| Tension, and the largest shear | 9 | 17% | also fails plastic that is only squeezed, at a limit nobody has measured here |
+| Von Mises on the in-layer stresses | 18 | 29% | the same, and it raises some loads by up to 13% |
+
+The four are the L-bracket on its side (224.6 to 209.5 N), the strut bracket without its strut (183.6 to 171.9 N) and
+with it (253.1 to 250.0 N), and the bungee hook flat (484.8 to 476.3 N). Sliced, the L-bracket goes from 214 to 202 N and the bungee hook from 484 to
+463 N; the other sliced figures in the examples README were rerun and did not change. Results dated before this section use the old rule.
 
 ## Guard rails (20 December 2026)
 

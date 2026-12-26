@@ -40,8 +40,9 @@ fraction, rounded to discrete steps. The strength check includes cells with at l
 after rounding and cells at full stiffness. It doesn't check individual sparse infill strands.
 
 Each cube's stiffness and strength also depend on which way the layers run through it. Strength gets checked twice,
-along the layers against maximum principal tension and between them with a quadratic interaction of through-layer
-tension and shear on the layer plane. Layers pressed together are not checked. The interaction rule is an
+along the layers and between them. Along them, the largest tension is held against the tensile strength, and the shear against
+the shear strength, taken as the tensile strength over the square root of three. Between them, it is a quadratic interaction
+of through-layer tension and shear on the layer plane. Plastic that is only squeezed is not checked, either way. The interaction rule is an
 assumption: nobody has measured it on prints pulled and sheared at once. Whichever goes first is what
 the result reports as `in-layer` or `between layers`. If the layers separate, try rotating the part.
 

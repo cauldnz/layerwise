@@ -320,7 +320,7 @@ def compare(A, B):
         if unjudged: out.append(f"Not judged ({', '.join(unjudged)}): neither run measured its grid noise, so a difference cannot be told from where the grid happened to fall. Run A again with --grid-shift, or give compare the two case files.")
         if gap:
             out.append("WARNING: " + gap)
-        out += [f"note: {n} {r['large_deflection']}" for n, r in (("A", a), ("B", b)) if "large_deflection" in r]   # said, not withheld: a frame shaped like the strut bracket is 7% out at 40 degrees, and its brace is worth 38% (issue 122)
+        out += [f"note: {n} {r['large_deflection']}" for n, r in (("A", a), ("B", b)) if "large_deflection" in r]   # said, not withheld: a frame shaped like the strut bracket is 7% out at 40 degrees, and its brace is worth 45% (issue 122)
         incomplete = any("not judged" in row[-1] for row in rows)
         say = "; ".join(f"{who} is better on {', '.join(better[who])}" for who in ("A", "B") if better[who])
         if not say:

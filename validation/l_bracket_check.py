@@ -16,8 +16,8 @@ def failure(sig, shell, ok, w=None):
     """Use the production percentile for voxels and weight unequal tetrahedra by volume."""
     p, q = [a for a in range(3) if a != b]; sh = {(0, 1): 3, (1, 2): 4, (0, 2): 5}
     sn = sig[:, b]; tau = np.hypot(sig[:, sh[tuple(sorted((b, p)))]], sig[:, sh[tuple(sorted((b, q)))]])
-    s1 = (sig[:, p] + sig[:, q]) / 2 + np.hypot((sig[:, p] - sig[:, q]) / 2, sig[:, sh[(p, q)]])
-    fin = np.maximum(s1, 0) / mat["Xt"]; fil = np.hypot(np.maximum(sn, 0) / mat["Zt"], tau / mat["S"]); m = shell & ok
+    m_, r_ = (sig[:, p] + sig[:, q]) / 2, np.hypot((sig[:, p] - sig[:, q]) / 2, sig[:, sh[(p, q)]]); s1, s2 = m_ + r_, m_ - r_
+    fin = np.maximum(np.maximum(s1, 0) / mat["Xt"], np.sqrt(np.maximum(s1, 0) * np.maximum(-s2, 0)) / mat["Sp"]); fil = np.hypot(np.maximum(sn, 0) / mat["Zt"], tau / mat["S"]); m = shell & ok
     if w is None:
         result = C.first_failure(dict(fi_in=fin, fi_il=fil), m, P)
         return result["first_failure_N"], result["governs"]
