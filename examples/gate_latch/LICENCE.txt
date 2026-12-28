@@ -1,0 +1,1 @@
+gate_latch_dropin_thicker.stl and gate_latch_modified.stl are (c) 2026 Cauldnz, released under CC0 1.0 (public domain dedication): https://creativecommons.org/publicdomain/zero/1.0/
