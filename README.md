@@ -172,7 +172,7 @@ down by how far PETG prints fall short of PETG's own sheet.
 
 ## Examples
 
-[examples/](examples/) has fourteen parts: two brackets and a screw plate made for this repo, two hooks
-and a carabiner by the author from MakerWorld, and eight MakerWorld models by other designers. The
+[examples/](examples/) has fifteen parts: two brackets and a screw plate made for this repo, two hooks
+and a carabiner by the author from MakerWorld, eight MakerWorld models by other designers, and a gate latch fix. The
 [examples README](examples/README.md) gives each one's source and licence. The MIT licence covers the code.
 The models keep their own.

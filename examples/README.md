@@ -90,6 +90,11 @@ licence. The repo's MIT licence does not cover it, nor the CC BY-NC `twist_lock_
 Exclusive hooks above. The CC BY models
 need their designer credited.
 
+## Gate latch: CC0
+
+`gate_latch` holds two fixes for a 3D-printed gate latch keeper that split at its notch, made for this repo by Cauldnz
+and released under **CC0 1.0**. [Its README](gate_latch/README.md) has the comparison.
+
 ## Named load cases
 
 These cases use a `load_case` block ([docs/case-file.md](../docs/case-file.md#named-load-cases)); `layerwise expand <case>` shows the supports and loads.
