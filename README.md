@@ -80,7 +80,9 @@ on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above c
 The solver reads the toolpaths but still treats sparse infill as a region of reduced stiffness.
 Snapmaker Orca works too.
 
-On Windows, building the core also needs the Visual Studio C++ Build Tools. In PowerShell, from the repo folder:
+On Windows, building the core also needs the Visual Studio C++ Build Tools. Check that `py --version` says 3.10 or
+later. If it doesn't, name a newer Python you have installed in the first line, such as `py -3.14 -m venv .venv`;
+with an older one, `pip install` fails with a misleading "setup.py not found". In PowerShell, from the repo folder:
 
 ```powershell
 py -m venv .venv
