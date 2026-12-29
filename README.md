@@ -78,6 +78,19 @@ calculation that assumes small movements, so the exact figures deserve little we
 `(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer or PrusaSlicer
 on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 202 and 97 N.
 The solver reads the toolpaths but still treats sparse infill as a region of reduced stiffness.
+Snapmaker Orca works too.
+
+On Windows, building the core also needs the Visual Studio C++ Build Tools. In PowerShell, from the repo folder:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .
+cd core; cargo build --release; cd ..
+$env:LAYERWISE_SLICER = "C:\Program Files\Bambu Studio\bambu-studio.exe"   # full path to your slicer's .exe
+.venv\Scripts\layerwise.exe run examples\l_bracket\case.json
+```
+
+`$env:` lasts until you close the window. Set `LAYERWISE_SLICER` in your user environment variables to keep it.
 
 ### What does a brace buy you?
 
