@@ -125,7 +125,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   cell still count; at the same `h` a sliced run still moves more with the grid than an unsliced one on some parts
   (8 cases at their own grids: first failure spread 6 to 16% across four grid shifts, against 3 to 13% unsliced), so measure it with `--grid-shift` before trusting a small gain.
   It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
-  coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer` or `prusa-slicer` on PATH; with
+  coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer`, `snapmaker-orca` or `prusa-slicer` on PATH; with
   none it logs `not slicing` and uses the estimate. Sliced without skirt or brim, and with the slicer free to add
   supports where its own overhang check wants them: the part is still simulated on its own, and what the slicer added
   is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`;

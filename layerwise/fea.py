@@ -95,7 +95,7 @@ def core_check(exe):
 
 def core_path():
     """The Rust solver binary, if built: $LAYERWISE_CORE, or core/target/release next to the package."""
-    p = os.environ.get("LAYERWISE_CORE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "target", "release", "layerwise-core")
+    p = os.environ.get("LAYERWISE_CORE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "target", "release", "layerwise-core" + (".exe" if os.name == "nt" else ""))
     return p if p != "off" and os.path.exists(p) else None
 
 def solve_rate():

@@ -134,7 +134,9 @@ infill, the slicer's defaults otherwise), against the estimate:
 The sliced mass is the 17.18 g in the G-code's own header at every grid size. Sag moves 7% across the three grids
 against 13% for the estimate. The failure load still moves with grid size either way, so the rule stands: compare at
 one `h`. On all three build axes the grid turned back from the slicer matches the mesh cell for cell (20,136 of
-20,136 at 1 mm). These figures are for Bambu Studio. PrusaSlicer 2.7.2 was tested separately (#33). Orca remains unverified.
+20,136 at 1 mm). These figures are for Bambu Studio. PrusaSlicer 2.7.2 was tested separately (#33).
+Snapmaker Orca 2.4.3 gives 107.9, 202.0 and 95.6 N on the L-bracket (x, y, z up) where Bambu Studio 2.9.2 gives 108.2, 202.2 and 97.3 N.
+Standard OrcaSlicer remains unverified.
 
 **The add/remove map** (`sensitivity_check.py`). Is its advice right? For each example bracket, printed on its side
 at 1 mm: one change the map recommends and the same change where it advises against, made as new STLs and rerun.

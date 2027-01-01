@@ -1,5 +1,5 @@
 """Fast checks: python -m pytest -q   (about 20 s)"""
-import json, math, os, numpy as np, pytest
+import json, math, os, sys, numpy as np, pytest
 from layerwise import fea, materials
 
 def test_petg_card():
@@ -127,8 +127,16 @@ def test_turning_a_build_axis_up_and_back():
         T = slicer.to_bed(np.eye(3), b); assert np.linalg.det(T) == pytest.approx(1) and slicer.to_bed(v, b)[2] == v[k]          # a turn, not a mirror, and b ends up as z
         assert (slicer.from_bed(slicer.to_bed(v, b), b) == v).all() and slicer.from_bed(np.zeros(slicer.to_bed(a.shape, b)), b).shape == a.shape
 
-def _fake_slicer(tmp_path, monkeypatch, body='for a; do [ "$p" = --outputdir ] && d=$a; p=$a; done; echo "; fake" > "$d/plate_1.gcode"'):
-    exe = tmp_path / "bambu-fake.sh"; exe.write_text(f'#!/bin/sh\necho run >> "{tmp_path}/calls"\n{body}\n'); exe.chmod(0o755); monkeypatch.setenv("LAYERWISE_SLICER", str(exe)); return tmp_path / "calls"
+def _program(path, body):
+    """A small Python program that can be run by its path, on Windows too."""
+    path.with_suffix(".py").write_text(body)
+    if os.name == "nt": exe = path.with_suffix(".cmd"); exe.write_text(f'@"{sys.executable}" "{path.with_suffix(".py")}" %*\n')
+    else: exe = path.with_suffix(".sh"); exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{path.with_suffix(".py")}" "$@"\n'); exe.chmod(0o755)
+    return exe
+
+def _fake_slicer(tmp_path, monkeypatch, code=0):
+    body = f"import os, sys\nos.chdir({str(tmp_path)!r}); a = sys.argv[1:]; open('calls', 'a').write('run\\n'); open('args', 'w').write(' '.join(a))\nif {code}: sys.exit({code})\nopen(os.path.join(a[a.index('--outputdir') + 1], 'plate_1.gcode'), 'w').write('; fake\\n')\n"
+    monkeypatch.setenv("LAYERWISE_SLICER", str(_program(tmp_path / "bambu-fake", body))); return tmp_path / "calls"
 
 def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     import trimesh
@@ -137,7 +145,7 @@ def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     p = go("z", pr); assert open(p).read() == "; fake\n" and go("z", pr) == p and len(calls.read_text().split()) == 1
     assert go("x", pr) != p and go("z", dict(pr, walls=2)) != p and len(calls.read_text().split()) == 3
     process = json.load(open(os.path.join(os.path.dirname(p), "process.json"))); assert process["wall_loops"] == "5" and process["sparse_infill_density"] == "15%"
-    _fake_slicer(tmp_path, monkeypatch, "exit 3")
+    _fake_slicer(tmp_path, monkeypatch, 3)
     with pytest.raises(RuntimeError, match="slicer failed"): go("y", pr)
 
 def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
@@ -147,7 +155,7 @@ def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
     calls = _fake_slicer(tmp_path, monkeypatch); box = trimesh.creation.box([10, 20, 30]); said = []; monkeypatch.delenv("LAYERWISE_CACHE", raising=False); monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     p = slicer.gcode(box, "z", dict(fea.PRINT), log=said.append); assert p.startswith(str(tmp_path / "xdg" / "layerwise") + os.sep) and slicer.gcode(box, "z", dict(fea.PRINT), log=said.append) == p
     assert said[0].startswith("slicing") and said[1].startswith("G-code from cache") and len(calls.read_text().split()) == 1
-    monkeypatch.delenv("XDG_CACHE_HOME"); monkeypatch.setenv("HOME", str(tmp_path)); assert slicer.cache_dir() == str(tmp_path / ".cache" / "layerwise")
+    monkeypatch.delenv("XDG_CACHE_HOME"); monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path)); assert slicer.cache_dir() == str(tmp_path / ".cache" / "layerwise")
     monkeypatch.setenv("LAYERWISE_CACHE", str(tmp_path / "mine")); assert slicer.gcode(box, "z", dict(fea.PRINT)).startswith(str(tmp_path / "mine") + os.sep)
 
 def test_no_slicer_falls_back_to_the_estimate(monkeypatch):
@@ -180,8 +188,7 @@ def test_the_slicer_is_told_to_leave_the_part_where_it_is(tmp_path, monkeypatch)
     """Left to arrange the plate, Bambu Studio turns a diagonal part about z, and the G-code no longer lines up with the mesh."""
     import trimesh
     from layerwise import slicer
-    body = 'echo "$@" > "%s/args"; for a; do [ "$p" = --outputdir ] && d=$a; p=$a; done; echo "; fake" > "$d/plate_1.gcode"' % tmp_path
-    _fake_slicer(tmp_path, monkeypatch, body); box = trimesh.creation.box([40, 10, 6]); box.apply_translation([500, -300, 77]); p = slicer.gcode(box, "z", dict(fea.PRINT), cache=str(tmp_path / "cache"))
+    _fake_slicer(tmp_path, monkeypatch); box = trimesh.creation.box([40, 10, 6]); box.apply_translation([500, -300, 77]); p = slicer.gcode(box, "z", dict(fea.PRINT), cache=str(tmp_path / "cache"))
     args = (tmp_path / "args").read_text().split(); assert args[args.index("--arrange") + 1] == "0" and args[args.index("--orient") + 1] == "0"
     m = trimesh.load(os.path.join(os.path.dirname(p), "part.stl")); assert m.bounds[0] == pytest.approx([108, 123, 0], abs=1e-3) and m.bounds[1] == pytest.approx([148, 133, 6], abs=1e-3)   # centred on a 256 mm bed, sitting on it
     assert json.load(open(os.path.join(os.path.dirname(p), "process.json")))["enable_support"] == "1"
@@ -419,7 +426,7 @@ def test_a_mistake_is_one_plain_line_and_exit_code_1(tmp_path, capsys):
     err = capsys.readouterr().err; assert err.startswith("layerwise: unknown key 'bucking'") and "Traceback" not in err and len(err.splitlines()) == 1
     with pytest.raises(ValueError, match="bucking"): cli.main(["run", str(f), "--quiet", "--debug"])
     f.write_text(json.dumps(_box_case(tmp_path, mesh="moved/box.stl"))); assert cli.main(["run", str(f), "--dry-run"]) == 1
-    assert capsys.readouterr().err == f"layerwise: mesh not found: {tmp_path}/moved/box.stl (paths are relative to the case file)\n"
+    assert capsys.readouterr().err == f"layerwise: mesh not found: {os.path.join(tmp_path, 'moved/box.stl')} (paths are relative to the case file)\n"
     assert cli.main(["inspect", str(tmp_path / "nope.stl")]) == 1 and capsys.readouterr().err.startswith("layerwise: mesh not found")
     assert cli.main(["compare", str(f), str(f)]) == 1 and "mesh not found" in capsys.readouterr().err         # a case that cannot run stops compare too
 
@@ -513,7 +520,7 @@ def test_a_push_only_wall_cannot_pull(tmp_path):
     with pytest.raises((RuntimeError, ValueError), match="did not settle|nothing holds"): C.run(_corner_case(tmp_path, [5, 0, -10]), str(tmp_path), log=lambda *a: None)   # pushed away from the wall: nothing holds it along x
 
 def test_an_old_core_says_to_rebuild(tmp_path):
-    old = tmp_path / "old-core"; old.write_text("#!/bin/sh\necho LWS2\n"); old.chmod(0o755)
+    old = _program(tmp_path / "old-core", "print('LWS2')")
     with pytest.raises(RuntimeError, match="cargo build --release"): fea.core_check(str(old))
 
 def test_3mf_with_several_objects_needs_one_named(tmp_path):
