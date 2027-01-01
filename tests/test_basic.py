@@ -134,9 +134,9 @@ def _program(path, body):
     else: exe = path.with_suffix(".sh"); exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{path.with_suffix(".py")}" "$@"\n'); exe.chmod(0o755)
     return exe
 
-def _fake_slicer(tmp_path, monkeypatch, code=0):
+def _fake_slicer(tmp_path, monkeypatch, code=0, name="bambu-fake"):
     body = f"import os, sys\nos.chdir({str(tmp_path)!r}); a = sys.argv[1:]; open('calls', 'a').write('run\\n'); open('args', 'w').write(' '.join(a))\nif {code}: sys.exit({code})\nopen(os.path.join(a[a.index('--outputdir') + 1], 'plate_1.gcode'), 'w').write('; fake\\n')\n"
-    monkeypatch.setenv("LAYERWISE_SLICER", str(_program(tmp_path / "bambu-fake", body))); return tmp_path / "calls"
+    monkeypatch.setenv("LAYERWISE_SLICER", str(_program(tmp_path / name, body))); return tmp_path / "calls"
 
 def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     import trimesh
@@ -147,6 +147,15 @@ def test_slices_are_cached_by_mesh_and_settings(tmp_path, monkeypatch):
     process = json.load(open(os.path.join(os.path.dirname(p), "process.json"))); assert process["wall_loops"] == "5" and process["sparse_infill_density"] == "15%"
     _fake_slicer(tmp_path, monkeypatch, 3)
     with pytest.raises(RuntimeError, match="slicer failed"): go("y", pr)
+
+def test_orca_gets_its_own_settings_and_bambu_studio_does_not(tmp_path, monkeypatch):
+    """Orca refuses relative extrusion without G92 E0 at each layer and a 3MF stamped newer than itself, and Snapmaker Orca can crash exporting one."""
+    import trimesh
+    from layerwise import slicer
+    for name, orca in (("bambu-fake", False), ("snapmaker-orca", True), ("OrcaSlicer", True)):
+        _fake_slicer(tmp_path, monkeypatch, name=name); p = slicer.gcode(trimesh.creation.box([10, 20, 30]), "z", dict(fea.PRINT), cache=str(tmp_path / "cache"))
+        args = (tmp_path / "args").read_text().split(); machine = json.load(open(os.path.join(os.path.dirname(p), "machine.json")))
+        assert ("--allow-newer-file" in args) == orca and ("--export-3mf" in args) != orca and machine.get("layer_change_gcode") == ("G92 E0" if orca else None)
 
 def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
     """Issue #75: a cache inside each results folder sliced the same part again for every --out."""
