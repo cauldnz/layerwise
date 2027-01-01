@@ -128,9 +128,11 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   coordinates. The slicer is `$LAYERWISE_SLICER`, else `bambu-studio`, `orca-slicer`, `snapmaker-orca` or `prusa-slicer` on PATH; with
   none it logs `not slicing` and uses the estimate. Sliced without skirt or brim, and with the slicer free to add
   supports where its own overhang check wants them: the part is still simulated on its own, and what the slicer added
-  is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`;
-  `{"enable_support": "0"}` turns supports off. G-code is kept in `~/.cache/layerwise` (`$XDG_CACHE_HOME/layerwise`
-  if that is set, or `$LAYERWISE_CACHE`), under a key made from the mesh as it lies on the bed and the settings. So a
+  is reported. Other slicer settings go in by their own names: `"slice": {"sparse_infill_pattern": "gyroid"}`
+  in Bambu Studio and Orca, `"slice": {"fill_pattern": "gyroid"}` in PrusaSlicer. `{"enable_support": "0"}` turns
+  supports off in the first two, `{"support_material": false}` in PrusaSlicer. At `"infill": 1.0` PrusaSlicer gets
+  `fill_pattern` `rectilinear` unless the case names a pattern, because its default one refuses 100%.
+  G-code is kept in `~/.cache/layerwise` (`$XDG_CACHE_HOME/layerwise` if that is set, or `$LAYERWISE_CACHE`), under a key made from the mesh as it lies on the bed and the settings. So a
   repeat run, another load on the same part or a second `--out` folder does not slice again: the log says `slicing`
   or `G-code from cache` for each orientation. Needs the Rust core. With `parts`, each
   printed part is sliced on its own, lying on its own bed with its own build axis and print settings; fixtures and

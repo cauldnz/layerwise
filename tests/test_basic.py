@@ -157,6 +157,24 @@ def test_orca_gets_its_own_settings_and_bambu_studio_does_not(tmp_path, monkeypa
         args = (tmp_path / "args").read_text().split(); machine = json.load(open(os.path.join(os.path.dirname(p), "machine.json")))
         assert ("--allow-newer-file" in args) == orca and ("--export-3mf" in args) != orca and machine.get("layer_change_gcode") == ("G92 E0" if orca else None)
 
+def test_prusaslicer_gets_a_pattern_that_prints_solid(tmp_path):
+    """Issue #134: PrusaSlicer's default sparse pattern refuses 100% density."""
+    from layerwise import slicer
+    said = []; flags = lambda infill, **extra: slicer.prusa_flags(dict(fea.PRINT, infill=infill), 1.27, extra, said.append)
+    pattern = lambda f: f[f.index("--fill-pattern") + 1] if "--fill-pattern" in f else None
+    assert pattern(flags(0.15)) is None and not said
+    assert pattern(flags(1.0)) == "rectilinear" and len(said) == 1 and "rectilinear" in said[0]
+    assert pattern(flags(1.0, fill_pattern="concentric")) == "concentric" and len(said) == 1          # the case's own pattern stands
+    f = flags(0.15, fill_density="100%"); assert pattern(f) == "rectilinear" and f.count("--fill-density") == 1
+    assert "--support-material" in flags(0.15) and "--support-material" not in flags(0.15, support_material=False)
+
+@pytest.mark.slicer
+def test_a_solid_part_slices_in_prusaslicer(tmp_path):
+    import trimesh
+    from layerwise import slicer
+    if "prusa" not in os.path.basename(slicer.find() or "").lower(): pytest.skip("needs PrusaSlicer")
+    assert os.path.exists(slicer.gcode(trimesh.creation.box([20, 20, 10]), "z", dict(fea.PRINT, infill=1.0), cache=str(tmp_path)))
+
 def test_slice_cache_is_one_folder_per_user(tmp_path, monkeypatch):
     """Issue #75: a cache inside each results folder sliced the same part again for every --out."""
     import trimesh

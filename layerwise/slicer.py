@@ -41,10 +41,13 @@ def bambu_settings(pr, rho, family, size, extra):
     filament = dict(head("filament"), **fits, filament_type=[family], filament_density=[f"{rho:g}"], filament_diameter=["1.75"])
     return dict(machine=machine, process=process, filament=filament)
 
-def prusa_flags(pr, rho, extra):
+def prusa_flags(pr, rho, extra, log=lambda x: None):
     f = {"layer-height": pr["layer"], "first-layer-height": pr["layer"], "perimeters": int(pr["walls"]), "top-solid-layers": int(pr["top"]), "bottom-solid-layers": int(pr["bottom"]), "top-solid-min-thickness": 0,
          "bottom-solid-min-thickness": 0, "fill-density": f"{100 * pr['infill']:g}%", "extrusion-width": pr["line"], "first-layer-extrusion-width": pr["line"], "skirts": 0, "filament-density": f"{rho:g}", "support-material": True}
-    f.update(extra); return [x for k, v in f.items() if v is not False for x in (("--" + k.replace("_", "-"),) if v is True else ("--" + k.replace("_", "-"), str(v)))]   # True is a bare switch
+    f.update({k.replace("_", "-"): v for k, v in extra.items()})
+    if str(f["fill-density"]) == "100%" and "fill-pattern" not in f:         # PrusaSlicer's default pattern refuses 100% (issue #134)
+        f["fill-pattern"] = "rectilinear"; log("solid infill: fill_pattern set to rectilinear, because PrusaSlicer's default pattern does not print at 100%")
+    return [x for k, v in f.items() if v is not False for x in (("--" + k,) if v is True else ("--" + k, str(v)))]   # True is a bare switch
 
 def cache_dir():
     """$LAYERWISE_CACHE, else layerwise under the user's cache folder ($XDG_CACHE_HOME or ~/.cache)."""
@@ -65,7 +68,7 @@ def gcode(mesh, b, pr, rho=1.24, family="PLA", cache=None, extra=None, exe=None,
         bed = max(256.0, float(max(size[:2])) + 20)                          # and what comes back no longer lines up with the mesh
         t = [(bed - size[0]) / 2 - m.bounds[0][0], (bed - size[1]) / 2 - m.bounds[0][1], -m.bounds[0][2]]; m.apply_translation(t)
         for q, _ in mods: q.apply_translation(t)
-    cfg = prusa_flags(pr, rho, extra or {}) if prusa else bambu_settings(pr, rho, family, size, extra or {})
+    cfg = prusa_flags(pr, rho, extra or {}, log) if prusa else bambu_settings(pr, rho, family, size, extra or {})
     if orca: cfg["machine"]["layer_change_gcode"] = "G92 E0"                  # Orca refuses relative extrusion without a reset at each layer
     key = hashlib.sha1(np.ascontiguousarray(m.vertices, "<f8").tobytes() + np.ascontiguousarray(m.faces, "<i8").tobytes() + json.dumps([cfg, os.path.basename(exe)], sort_keys=True).encode()
                       + b"".join(np.ascontiguousarray(q.vertices, "<f8").tobytes() + json.dumps(s, sort_keys=True).encode() for q, s in mods)).hexdigest()[:16]
