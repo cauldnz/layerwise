@@ -540,3 +540,18 @@ this change:
 figures (8.76318 and 10.65494 mm in both codes) and every element's stress to 1e-7 of the peak.
 
 **The examples.** Of 40 sliced results, 30 moved by 2% or less. The most was 6%, on the strut bracket without its strut; the L-bracket went up 4 to 5%.
+
+## Every layer of a sliced assembly (2 January 2027, version 0.2.1)
+
+Issue 139. In an assembly, each part's G-code is interpolated onto the common grid. A cell whose centre lay just past the last G-code
+cell read as empty, so a part could lose a whole layer of wall or skin, depending on where the grid fell. Single parts don't go through this step.
+
+Two blocks, 3 walls and 6 skin layers, one moved sideways in small steps. This is the larger block's wall plastic that reached the
+grid, as a share of what is in its G-code:
+
+| Grid | 0.2.0 | 0.2.1 |
+|---|---|---|
+| 2 mm, five positions | 73 to 99% | 99% |
+| 1.786 mm, five positions | 56 to 57% | 99% |
+
+The screw plate and the strut bracket give the same figures in both versions.
