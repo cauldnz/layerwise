@@ -1241,3 +1241,32 @@ def test_shear_within_a_layer_fails_at_the_shear_strength(tmp_path):
         for g in (0.01, -0.01): M, r = _sheared(mat, 0, 1, g); assert np.abs(r["sig"][:, 3]) / r["fi_in"] == pytest.approx(Sp, rel=1e-6)          # either way round
     M, r = _sheared("PETG", 0, 0); assert r["s2"].min() > 0 and r["fi_in"] == pytest.approx(r["s1"] / M.mat["Xt"], rel=1e-9)              # a plain pull is still held against Xt alone
     M, r = _sheared("PETG", 0, 0, -0.01); assert r["fi_in"].max() == 0                                                               # squeezing is not checked, as between layers
+
+def test_no_density_leaves_the_mass_out(tmp_path, capsys):
+    """Issue #135: a material without a density printed "nan g" and wrote NaN, which is not JSON."""
+    from layerwise import cli
+    strict = lambda p: json.loads(p.read_text(), parse_constant=lambda c: pytest.fail(f"{c} in {p.name}"))
+    own = dict(Ep=1790, Ez=1580, nu=0.38, Gz_factor=0.85, Xt=48, Zt=23, S=22, rho=None); got = {}
+    for name, mat in (("none", own), ("given", dict(own, rho=1.24))):
+        f = tmp_path / f"{name}.json"; f.write_text(json.dumps(_box_case(tmp_path, material=mat))); out = tmp_path / name
+        assert cli.main(["run", str(f), "--no-slice", "--out", str(out)]) == 0; got[name] = (strict(out / "results.json")[0], capsys.readouterr().out); [strict(q) for q in out.glob("*.json")]
+    (a, said), (b, _) = got["none"], got["given"]
+    assert a["mass_g"] is None and a["strength_to_weight_N_per_g"] is None and "rho" in a["mass_note"] and "mass not known" in said and "nan" not in said and "N/g" not in said
+    assert b["mass_g"] > 0 and "mass_note" not in b and a["strength"] == b["strength"] and a["sag_mm"] == b["sag_mm"]
+    assert cli.main(["compare", str(tmp_path / "none" / "results.json"), str(tmp_path / "given" / "results.json")]) == 0
+    said = capsys.readouterr().out; assert "mass not compared, since A has no density" in said and "nan" not in said
+
+def test_every_filament_family_on_file_has_a_sourced_density():
+    for fam, (rho, src) in materials.RHO.items(): assert 0.9e-3 < rho < 1.7e-3 and "." in src and fam not in materials.DEFAULT_TDS
+
+def test_importing_a_workbook(tmp_path, monkeypatch):
+    """A made-up workbook laid out as MyTechFun's is. The summary carries the workbook's own date (issue #135)."""
+    pd = pytest.importorskip("pandas"); pytest.importorskip("openpyxl"); from layerwise import mytechfun_import as imp
+    need = ["Brand", "Filament type", "Base", "Fibers", *imp.COLS, *(f'{w} {t}"' for w in ("1,25kg", "5kg", "10kg") for t in (1, 60)), "Creep Day0", "Creep Day5"]; need = list(dict.fromkeys(need))
+    row = lambda i: [f"Maker {i}", "PPA-CF", "PPA", "cf", *[0.5 if c == "Layer/Tensile %" else 10.0 + i for c in need[4:]]]
+    top = [None, "All results, last update: 2031-05-06"] + [None] * (len(need) - 2); book = tmp_path / "book.xlsx"
+    pd.DataFrame([top, need, *[row(i) for i in range(4)]]).to_excel(book, sheet_name="Filaments", header=False, index=False)
+    monkeypatch.setattr(imp, "OUT", str(tmp_path / "home")); imp.main(str(book))
+    assert "updated 2031-05-06" in (tmp_path / "home" / "mytechfun_families.md").read_text()
+    monkeypatch.setattr(materials, "AGG", str(tmp_path / "home" / "mytechfun_families.csv")); monkeypatch.setattr(materials, "_rows", None)
+    m = materials.material("PPA-CF"); assert m["rho"] == 1.25e-3 and "Bambu PPA-CF" in m["provenance"]["rho"]

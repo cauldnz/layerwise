@@ -195,7 +195,7 @@ class Model:
         else:
             self.shell = np.zeros_like(solid)
             for b, q in enumerate(self.parts): self.shell |= labels == b + 1 if q["mat"].get("isotropic") else as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
-        rho = lambda q: float("nan") if q["mat"]["rho"] is None else q["mat"]["rho"]
+        rho = lambda q: _materials.STAND_IN_RHO if q["mat"]["rho"] is None else q["mat"]["rho"]      # case.run reports no mass for a part without a density
         fill = None
         if modifiers and shell is None:                                       # the estimate, with modifiers (modifiers.py): their walls, skins and infill in their cells
             dense = self.shell.astype(float); fill = np.zeros(labels.shape)

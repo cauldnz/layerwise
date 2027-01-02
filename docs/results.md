@@ -2,6 +2,8 @@
 
 `results.json` is a list with one entry per build orientation. Each entry has:
 
+- `mass_g` and `strength_to_weight_N_per_g` are `null` when a printed part's material has no density, and `mass_note` says which.
+  Add `"rho"` (g/cm3) to the material to get them. Strength and sag don't depend on it.
 - `print_time_min` and `support_mass_g` (sliced runs only): the slicer's own print time and the plastic it put into
   supports. The time is for the slicer's default speeds, not a particular printer's, so use it to compare
   orientations and designs. `compare` lists both.

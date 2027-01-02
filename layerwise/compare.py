@@ -15,7 +15,7 @@ def metrics(r):
     m = dict(mass_g=r["mass_g"], first_failure_N=r["strength"]["median"]["first_failure_N"], weakest_spot_N=r.get("weakest_spot_N"), smooth_score_N=r["smooth_score_N"],
              sag_mm=r.get("sag_mm", r.get("deflection_mm_at_applied_load")), strength_to_weight_N_per_g=r["strength_to_weight_N_per_g"], buckling_N=r.get("buckling_N"),
              print_time_min=r.get("print_time_min"), support_mass_g=r.get("support_mass_g"))
-    return {k: v for k, v in m.items() if isinstance(v, (int, float))}
+    return {k: v for k, v in m.items() if isinstance(v, (int, float)) and v == v}      # an older file can hold a nan mass
 
 def spread(fine, coarse, *more):
     """How far each metric moves between runs of one case, as a share of its size: largest less smallest over their mean.
@@ -306,6 +306,7 @@ def compare(A, B):
                 better[who].append(label.split(",")[0])
             rows.append((label, f"{ma[k]:g}", f"{mb[k]:g}", f"{ch:+.1%}", "—" if verdict.startswith("not judged") else f"{noise:.1%}" if noise < 0.01 else f"{noise:.0%}", verdict))
         out += setup(a, b)
+        if "mass_g" not in ma or "mass_g" not in mb: out.append("note: mass not compared, since " + " and ".join(n for n, q in (("A", ma), ("B", mb)) if "mass_g" not in q) + " has no density. Add \"rho\" (g/cm3) to the material and run it again.")
         w = [max(len(r[i]) for r in rows) for i in range(6)]; out += ["  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip() for r in rows]
         ha, hb = a.get("hot_spots"), b.get("hot_spots")
         if ha and hb:

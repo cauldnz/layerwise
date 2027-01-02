@@ -60,8 +60,25 @@ TDS = {
 }
 DEFAULT_TDS = {t["family"]: name for name, t in TDS.items()}
 
-# Densities for families with no TDS above: s-clip/src/materials_bambu.py (Bambu figures). Others: pass rho=.
-RHO = {"ABS": 1.05e-3, "ASA": 1.05e-3, "PC": 1.20e-3}
+# Densities for families with no TDS above: one maker's filament standing for the family, read 2027-01-02. MyTechFun's table has none.
+# Makers differ by a few per cent, more with the glass share. RESIN is left out: cured resins are not filaments.
+RHO = {
+    "ABS-CF": (1.06e-3, "Siraya Tech Fibreheart ABS-CF TDS, 10% carbon (siraya.tech/pages/siraya-tech-fibreheart-abs-cf-tds)"),
+    "ABS-GF": (1.08e-3, "Bambu ABS-GF TDS V1.0 (lesimprimantes3d.fr/dl/Bambu_ABS-GF_Technical_Data_Sheet.pdf)"),
+    "ASA-CF": (1.02e-3, "Bambu ASA-CF TDS V1.0 (lesimprimantes3d.fr/dl/Bambus_ASA-CF_Technical_Data_Sheet.pdf)"),
+    "ASA-GF": (1.11e-3, "Spectrum ASA-X GF10 TDS (spectrumfilaments.com/wp-content/uploads/2023/11/en_tds_spectrum_asax_x_gf10.pdf)"),
+    "NYLON-CF": (1.09e-3, "Bambu PA6-CF TDS V3.0 (polyalkemi.no/wp-content/uploads/2024/01/Bambu_PA6-CF_Technical_Data_Sheet-v2.pdf)"),
+    "PC-CF": (1.20e-3, "Spectrum PC CF, 10% carbon (spectrumfilaments.com/en/?p=16559)"),
+    "PET-CF": (1.29e-3, "Bambu PET-CF TDS V3.0 (cdn.shopify.com/s/files/1/0224/5205/files/Bambu_PET-CF_Technical_Data_Sheet.pdf)"),
+    "PET-GF": (1.38e-3, "Raise3D Industrial PET GF TDS V1.0 (s1.raise3d.com/2023/03/Raise3D-Industrial-PET-GF_TDS_V1.pdf)"),
+    "PETG-GF": (1.38e-3, "Polymaker PolyCore PETG-1312 TDS V2.0, 20% glass, pellets (polymaker.com/wp-content/uploads/lana-downloads/PolyCore-PETG-1312_TDS_EN_V2.0.pdf)"),
+    "PLA-GF": (1.337e-3, "Polymaker HT-PLA-GF TDS V1.1, 12% glass (polymaker.com/wp-content/uploads/lana-downloads/Polymaker-HT-PLA-GF_TDS_EN_V1.1.pdf)"),
+    "PPA-CF": (1.25e-3, "Bambu PPA-CF TDS V1.0 (additive-x.com/shop/mpattachments/file/viewonline/id/916/product_id/2729)"),
+    "PPA-GF": (1.27e-3, "Siraya Tech Fibreheart PPA-GF TDS, 15% glass (siraya.tech/pages/fibreheart-ppa-gf-tds)"),
+    "PPS": (1.38e-3, "INTAMSYS PPS TDS V1 (cdn.shopify.com/s/files/1/0022/2671/6784/files/INTAMSYS_PPS_TDS_V1.pdf)"),
+    "PPS-CF": (1.26e-3, "Bambu PPS-CF TDS V1.0 (additive-x.com/shop/mpattachments/file/viewonline/id/918/product_id/2730)"),
+}
+STAND_IN_RHO = 1.24e-3         # g/mm3. With no density on file, what the slicer is told and what shares of the mass are worked out with. No mass is reported from it
 
 # Assumptions. None is measured.
 NU = 0.38                      # Poisson's ratio
@@ -204,8 +221,8 @@ def material(family="PETG", level="median", anchor="auto", in_layer_shear="von_m
     if rho is not None: prov["rho"] = "caller"
     elif a and a.get("rho"): rho = float(a["rho"]); prov["rho"] = a["src"]
     elif family in DEFAULT_TDS: rho = TDS[DEFAULT_TDS[family]]["rho"]; prov["rho"] = TDS[DEFAULT_TDS[family]]["src"]
-    elif family in RHO: rho = RHO[family]; prov["rho"] = "s-clip/src/materials_bambu.py (Bambu figure)"
-    else: prov["rho"] = "none on file: pass rho= (g/mm3); mass is reported as nan until then"; warn.append("no density: mass will be nan")
+    elif family in RHO: rho, prov["rho"] = RHO[family]
+    else: prov["rho"] = "none on file: add \"rho\" (g/cm3) to the material to get a mass"; warn.append("no density on file: mass and strength per gram are left out")
 
     # --- time and heat (information; the solver does not apply them) ---
     c60, n, src = _get(family, "defl_60s_ratio_10kg")

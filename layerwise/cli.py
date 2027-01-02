@@ -25,7 +25,7 @@ SHIFTS = (0.25, 0.5, 0.75)        # where --grid-shift puts the grid again, in c
 def headline(r):
     """What every summary line starts with: the orientation, whether it was sliced, whether it needs supports."""
     sup = (format(r["support_mass_g"], "g") + " g of them" if r.get("needs_supports_from") == "slicer" else format(r["overhang_area_mm2"], "g") + " mm2 of overhang") if r.get("needs_supports") else ""
-    return f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{f' (NEEDS SUPPORTS: {sup})' if sup else ''}: {r['mass_g']} g"
+    return f"build {r['build_axis']}{' (sliced)' if 'gcode' in r else ''}{f' (NEEDS SUPPORTS: {sup})' if sup else ''}: {'mass not known (give "rho")' if r['mass_g'] is None else str(r['mass_g']) + ' g'}"
 
 def tail(r):
     """Append optional results, warnings and grid sensitivity to the summary."""
@@ -167,7 +167,7 @@ def call(argv=None):
     json.dump(res, open(os.path.join(out, "results.json"), "w"), indent=1)
     for r in res:
         s = r["strength"]
-        if not a.no_summary: print(f"{headline(r)}, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, {r['strength_to_weight_N_per_g']} N/g, sag {r['sag_mm']} mm at {r['applied_load_N']} N" + weak(r) + tail(r))
+        if not a.no_summary: print(f"{headline(r)}, first failure {s['median']['first_failure_N']} N ({s['p25']['first_failure_N']}-{s['p75']['first_failure_N']}), {s['median']['governs']}, " + ("" if r['strength_to_weight_N_per_g'] is None else f"{r['strength_to_weight_N_per_g']} N/g, ") + f"sag {r['sag_mm']} mm at {r['applied_load_N']} N" + weak(r) + tail(r))
         elif "warning" in r.get("excluded_peak", {}): log("  WARNING: " + r["excluded_peak"]["warning"])   # one of several load cases: said here, and again under the summary if this case governs
     if not a.no_summary: print("PREDICTION from simulation, not a load rating. Results:", os.path.join(out, "results.json"))
     return 0

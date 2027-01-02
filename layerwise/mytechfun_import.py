@@ -5,7 +5,7 @@ ship it. If you have your own copy, `layerwise materials import <workbook.xlsx>`
 median, quartiles per base polymer x fibre filler) to ~/.layerwise/ on your machine and unlocks every family in it.
 Nothing is uploaded and no per-product rows are written. Do not commit the output to a public repo.
 """
-import os, sys
+import os, re, sys
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,6 +59,8 @@ def main(src=None):
     global SRC
     SRC = src or SRC; os.makedirs(OUT, exist_ok=True)
     df = pd.read_excel(SRC, sheet_name="Filaments", header=1)
+    top = " ".join(str(v) for v in pd.read_excel(SRC, sheet_name="Filaments", header=None, nrows=1).iloc[0].dropna()); date = re.search(r"last update:?\s*(\d{4}-\d{2}-\d{2})", top)      # the workbook dates itself in its first row
+    when = f"updated {date[1]}" if date else os.path.basename(SRC)
     df = df[df["Brand"].notna() & df["Base"].notna()].copy()
     df["Fibers"] = df["Fibers"].fillna("no").str.lower()
     df["family"] = df["Base"].str.upper() + df["Fibers"].map(lambda f: "" if f == "no" else "-" + f.upper())
@@ -93,8 +95,8 @@ def main(src=None):
     show = ["tensile_kg", "layer_ratio", "izod_kj_m2", "flex_mod_mpa", "torque_nm", "defl_10kg_60s_mm", "deform_temp_c"]
     units = {v[0]: v[1] for v in COLS.values()}
     md = ["# Material families: medians from MyTechFun's tests", "",
-          "Source: MyTechFun test results (Patreon supporters' workbook, 2026-11-04 update), aggregated by "
-          "`summarise_mytechfun.py`. Medians across all filaments of a family; the CSV has the counts and the 25th and "
+          f"Source: MyTechFun test results (Patreon supporters' workbook, {when}), aggregated by "
+          "`layerwise materials import`. Medians across all filaments of a family; the CSV has the counts and the 25th and "
           f"75th percentiles. Families with fewer than {MIN_N} filaments are left out. Values are on MyTechFun's own "
           "test pieces: compare families with each other, don't read them as datasheet numbers.", "",
           "| Family | n | " + " | ".join(f"{s} ({units[s]})" for s in show) + " |",
@@ -112,7 +114,7 @@ def main(src=None):
     md += ["", "Ratio columns: " + "; ".join(f"`{a}` {c}" for a, _, c, _ in RATIOS) + "."]
     md += ["", "Columns: " + "; ".join(f"`{v[0]}` {v[2]}" for v in COLS.values()) + "."]
     open(os.path.join(OUT, "mytechfun_families.md"), "w").write("\n".join(md) + "\n")
-    print(out[["family", "n"] + show].to_string(index=False))
+    print(f"MyTechFun workbook, {when}"); print(out[["family", "n"] + show].to_string(index=False))
 
 if __name__ == "__main__":
     main()

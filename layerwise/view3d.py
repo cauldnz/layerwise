@@ -26,7 +26,7 @@ def payload(res, scale=1.0, title=""):
     loads = [np.asarray(q["force_N"], float) for q in groups if q["kind"] == "force"]; up = 3                       # on screen, up is against the largest load; z if there is none
     if loads: v = max(loads, key=np.linalg.norm); a = int(np.argmax(np.abs(v))); up = int(-np.sign(v[a]) * (a + 1))
     s = res.get("strength", {}).get("median", {}); bounds = S.get("bounds") or [ec.min(0), ec.max(0)]
-    head = (f"Predicted first failure {s['first_failure_N']:g} N, {res.get('governs', '')}; " if s else "") + f"{res.get('mass_g', '?')} g; build {res['build_axis']}; {h:g} mm grid. A prediction, not a load rating."
+    head = (f"Predicted first failure {s['first_failure_N']:g} N, {res.get('governs', '')}; " if s else "") + f"{'mass not known' if res.get('mass_g') is None else str(res['mass_g']) + ' g'}; build {res['build_axis']}; {h:g} mm grid. A prediction, not a load rating."
     return dict(title=title or "layerwise", head=head, h=h, lo=lo.round(4).tolist(), dims=dims.tolist(), n=int(len(ec)), b64=base64.b64encode(gzip.compress(raw, 6)).decode(), groups=gs, build=res["build_axis"], up=up,
                 view="xyz".index(plot.thinnest(bounds)), hot=[dict(at=q["at_mm"], n=n + 1, text=plot.spot_text(q)) for n, q in enumerate(res.get("hot_spots", []))],
                 weak=dict(at=res["weakest_spot_at_mm"], text=plot.weak_text(res)) if res.get("weakest_spot_at_mm") else None,
