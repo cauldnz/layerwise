@@ -75,10 +75,9 @@ calculation that assumes small movements, so the exact figures deserve little we
 `examples/l_bracket/results/view_build_y.html` to see where it's working hardest.
 
 `--no-slice` estimates the walls and infill. For a closer look, install Rust, run
-`(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer or PrusaSlicer
-on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 202 and 97 N.
-The solver reads the toolpaths but still treats sparse infill as a region of reduced stiffness.
-Snapmaker Orca works too.
+`(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer, Snapmaker Orca
+or PrusaSlicer on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 202 and 97 N.
+The solver reads the toolpaths, including how dense the sparse infill is in each place, and treats that infill as softer plastic.
 
 On Windows, building the core also needs the Visual Studio C++ Build Tools. Check that `py --version` says 3.10 or
 later. If it doesn't, name a newer Python you have installed in the first line, such as `py -3.14 -m venv .venv`;
@@ -150,7 +149,7 @@ shell of walls and skins round sparse infill, laid down in layers that bond less
 layerwise works from the print. With a slicer installed it slices the part and reads the G-code, so each cell
 holds the wall and skin plastic the printer would put there, and the layers run the way they would be printed.
 Change the wall count, add a slicer modifier or turn the part over, and the model changes with it. Sparse
-infill is the exception: it is a softer region, not modelled strand by strand.
+infill is the exception: it is softer plastic, as dense as the G-code makes it in each place, not modelled strand by strand.
 
 Run on the same two PETG parts, 3D Builds and layerwise put the weak spot in the same place, within a few
 millimetres. They differed on the load by two to four times, 3D Builds being the more cautious. Only layerwise

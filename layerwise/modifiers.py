@@ -7,8 +7,8 @@ heavier.
                    "print": {"walls": 6, "infill": 1.0}}]
 
 `cylinder` takes axis, center (the coordinate along the axis is ignored), radius, and from and to along the axis
-(default: the part's own extent). `box` takes min and max. `print` takes walls, infill, top and bottom; anything left
-out is the part's own setting. `part` picks one part of an assembly; without it the modifier applies to every printed
+(default: the part's own extent). `box` takes min and max. `print` takes walls, infill, top, bottom and pattern (Bambu Studio's name
+for the infill pattern); anything left out is the part's own setting. `part` picks one part of an assembly; without it the modifier applies to every printed
 part it overlaps.
 
 On a sliced run the modifier goes to the slicer as a modifier volume, in a 3MF, and the G-code shows what it made.
@@ -19,7 +19,8 @@ from xml.sax.saxutils import quoteattr
 
 AX = {"x": 0, "y": 1, "z": 2}
 KEYS = {"name", "part", "box", "cylinder", "print"}
-PRINT = {"walls", "infill", "top", "bottom"}
+PRINT = {"walls", "infill", "top", "bottom", "pattern"}
+SHARED = {"adaptivecubic", "supportcubic", "lightning"}   # patterns laid out once for the whole part, whatever density a zone asks for
 
 def extent(mod, bounds):
     """(lo, hi) along the modifier's own axis, and for a box its corners: the shape in numbers."""
@@ -45,9 +46,18 @@ def mesh(mod, bounds):
     if a != 2: m.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], np.eye(3)[a]))
     at = np.asarray(c["center"], float).copy(); at[a] = (z0 + z1) / 2; m.apply_translation(at); return m
 
-def bambu_settings(over):
-    """The part's print overrides as Bambu Studio's per-volume settings."""
-    out = {}
+def pattern(over, process):
+    """The infill pattern a modifier needs, or None to take the part's. Bambu Studio sizes adaptive and support cubic from the
+    plain average of the densities of every zone that uses them, so one solid zone thickened the whole part and came out 9% full
+    itself, and lightning has no density to raise. A zone with a density of its own gets a pattern that keeps to it (issue 137)."""
+    if "pattern" in over: return over["pattern"]
+    if process.get("sparse_infill_pattern") not in SHARED or "infill" not in over or f"{100 * float(over['infill']):g}%" == process.get("sparse_infill_density"): return None
+    return "zig-zag" if over["infill"] >= 0.99 else "cubic"
+
+def bambu_settings(over, process):
+    """The part's print overrides as Bambu Studio's per-volume settings. process: the part's own."""
+    out = {}; pat = pattern(over, process)
+    if pat: out["sparse_infill_pattern"] = pat
     if "walls" in over: out["wall_loops"] = str(int(over["walls"]))
     if "infill" in over: out["sparse_infill_density"] = f"{100 * float(over['infill']):g}%"
     if "top" in over: out["top_shell_layers"] = str(int(over["top"]))
@@ -63,7 +73,7 @@ def write_3mf(path, part, mods, cfg):
     """A Bambu Studio project holding the part and its modifier volumes, all already placed on the bed (bed
     coordinates), with the run's machine, process and filament settings as its project settings. Bambu Studio's command
     line crashes on a 3MF with no project settings, so they go in even though the same settings are also loaded."""
-    vols = [("part", part, "normal_part", {})] + [(f"modifier {i + 1}", m, "modifier_part", bambu_settings(s)) for i, (m, s) in enumerate(mods)]
+    vols = [("part", part, "normal_part", {})] + [(f"modifier {i + 1}", m, "modifier_part", bambu_settings(s, cfg["process"])) for i, (m, s) in enumerate(mods)]
     sub = ['<?xml version="1.0" encoding="UTF-8"?>', f'<model unit="millimeter" xml:lang="en-US" {NS}>', ' <metadata name="BambuStudio:3mfVersion">1</metadata>', ' <resources>']
     comps = []; ms = ['<?xml version="1.0" encoding="UTF-8"?>', '<config>', '  <object id="1000">', _meta("name", "part"), _meta("extruder", 1)]
     for pid, (name, m, kind, s) in enumerate(vols, start=1):

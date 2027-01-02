@@ -86,7 +86,7 @@ Same part, same load. Compare 3 walls and 15% infill with 6 walls and 10% infill
 are modelled from the G-code.
 ```
 
-This one needs a slicer installed (Bambu Studio, OrcaSlicer or PrusaSlicer) and the Rust core built.
+This one needs a slicer installed (Bambu Studio, OrcaSlicer, Snapmaker Orca or PrusaSlicer) and the Rust core built.
 Without them layerwise estimates the walls, and a wall-count change thinner than a grid cell may not show.
 
 ## Another material

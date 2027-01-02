@@ -106,6 +106,10 @@ def solve_rate():
 PRINT = dict(line=0.45, walls=5, top=6, bottom=4, layer=0.2, infill=0.15, infill_E=0.08)
 
 
+def infill_stiffness(f):
+    """Sparse infill's stiffness next to solid plastic, from its density."""
+    return np.where(np.asarray(f) >= 0.99, 1.0, np.minimum(1.0, 0.5 * np.asarray(f, float) + 1.6 * np.asarray(f, float) ** 2))
+
 LEVELS = 8                     # wall-share steps for a sliced cell's stiffness (issue 93)
 CHECK_AT = 0.25                # a sliced cell at least this much wall is checked for failure: over eight cases it moved least with the grid (issue 93)
 BINS = 8                       # bead directions a cell can take: 22.5 degrees apart
@@ -183,8 +187,9 @@ def as_printed(solid, h, b, pr=PRINT, mirror_axis=None):
 
 class Model:
     """parts: one dict per part label, any of build (axis 0..2), mat, pr; what is missing comes from build, mat, pr.
+    fill: per cell, the density of its sparse infill (gcode.local_fill); without it each part has the one in its pr.
     bead: per cell, the bead direction bin (0..BINS-1, angle = bin x 180/BINS degrees as the slicer sees it) or -1."""
-    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None, dense=None, check_at=CHECK_AT, modifiers=None):
+    def __init__(self, solid, lo, h, build, mat=None, pr=PRINT, sym_y=True, solid_print=False, log=print, shell=None, mass=None, parts=None, bead=None, dense=None, check_at=CHECK_AT, modifiers=None, fill=None):
         t0 = time.time(); self.h, self.lo, self.log = h, np.asarray(lo, float), log
         labels = np.asarray(solid).astype(np.int32); solid = labels > 0; self.labels = labels; self.nbody = int(labels.max()) if labels.size else 1   # bool, or 1..n per part
         self.parts = [dict(b=q.get("build", build), mat=resolve_material(q.get("mat", mat), log), pr=q.get("pr", pr)) for q in (parts or [{}] * self.nbody)]
@@ -196,22 +201,23 @@ class Model:
             self.shell = np.zeros_like(solid)
             for b, q in enumerate(self.parts): self.shell |= labels == b + 1 if q["mat"].get("isotropic") else as_printed(labels == b + 1, h, q["b"], q["pr"], 1 if sym_y else None)
         rho = lambda q: _materials.STAND_IN_RHO if q["mat"]["rho"] is None else q["mat"]["rho"]      # case.run reports no mass for a part without a density
-        fill = None
+        soft = None if fill is None else infill_stiffness(fill)                 # per cell: how stiff its infill is next to solid
         if modifiers and shell is None:                                       # the estimate, with modifiers (modifiers.py): their walls, skins and infill in their cells
             dense = self.shell.astype(float); fill = np.zeros(labels.shape)
-            for b, q in enumerate(self.parts): fill[labels == b + 1] = q["pr"]["infill"]
+            soft = np.ones(labels.shape)
+            for b, q in enumerate(self.parts): fill[labels == b + 1] = q["pr"]["infill"]; soft[labels == b + 1] = q["pr"]["infill_E"]
             fill[self.shell] = 1.0
             for mask, over, labs in modifiers:
                 for b, q in enumerate(self.parts):
                     R = mask & (labels == b + 1)
                     if b + 1 not in labs or q["mat"].get("isotropic") or not R.any(): continue
-                    pm = dict(q["pr"], **over); f = float(pm["infill"]); E0 = q["pr"]["infill_E"]
-                    Em = 1.0 if f >= 0.99 else min(1.0, 0.5 * f + 1.6 * f * f)
+                    pm = dict(q["pr"], **over); f = float(pm["infill"])
                     sm = as_printed(labels == b + 1, h, q["b"], pm, 1 if sym_y else None) & R; core = R & ~sm & ~self.shell
                     dense[sm] = 1.0; fill[sm] = 1.0; self.shell |= sm
-                    dense[core] = np.maximum(dense[core], np.clip((Em - E0) / max(1.0 - E0, 1e-9), 0.0, 1.0)); fill[core] = f   # infill as dense as the modifier asks: as wall share, the stiffness it adds
+                    if "infill" in over: soft[core] = infill_stiffness(f); fill[core] = f
+        self.fill = np.where(self.shell, 1.0, fill if fill is not None else np.array([0.0] + [q["pr"]["infill"] for q in self.parts])[labels])   # how full each cell is, for sharing out the mass
         if fill is None: self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float((self.shell & (labels == b + 1)).sum() + q["pr"]["infill"] * (~self.shell & (labels == b + 1)).sum()) for b, q in enumerate(self.parts)]
-        else: self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float(fill[labels == b + 1].sum()) for b, q in enumerate(self.parts)]
+        else: self.part_mass = [(2 if sym_y else 1) * rho(q) * h ** 3 * float(self.fill[labels == b + 1].sum()) for b, q in enumerate(self.parts)]
         self.mass = sum(self.part_mass) if mass is None else mass
         ei, ej, ek = np.nonzero(solid); self.eijk = (ei, ej, ek); ne = len(ei)
         gid = lambda i, j, k: (i * (n[1] + 1) + j) * (n[2] + 1) + k; NG = int(np.prod(n + 1)); self.NG = NG; self.ebody = labels[ei, ej, ek] - 1
@@ -226,14 +232,22 @@ class Model:
         isshell = self.shell[ei, ej, ek]; lv = LEVELS if dense is not None else 1
         lvl = np.rint(np.clip(dense[ei, ej, ek], 0, 1) * lv).astype(int) if dense is not None else isshell.astype(int)
         ebin = np.where(lvl > 0, bead[ei, ej, ek], -1) if bead is not None else np.full(ne, -1)
+        # the infill's stiffness has steps of its own, a tenth apart, each taken at the mean of its cells. As extra wall share it fell between
+        # the LEVELS: 10% infill came out a third as stiff as it should, and dense infill was checked for failure as if it were wall (issue 136)
+        ef = np.array([q["pr"]["infill_E"] for q in self.parts])[self.ebody] if soft is None else np.clip(soft[ei, ej, ek], 1e-3, 1.0); ef = np.where(ef > 0.97, 1.0, ef); step = 1.1; all_steps = True
         while True:
-            keys, self.ecls = np.unique(np.stack([self.ebody, lvl, ebin], 1), axis=0, return_inverse=True)
-            if len(keys) <= 255 or lv == 1: break
-            lvl = np.rint(lvl / lv * (lv // 2)).astype(int); lv //= 2               # too many classes for the core: coarser steps
+            fk = np.zeros(ne, int) if soft is None else np.rint(np.log(ef) / math.log(step)).astype(int); fk = np.where(ef == 1.0, 1, np.minimum(fk, 0))      # 1: solid
+            fk = np.where(lvl >= (lv if all_steps else lv / 2), 2, fk)                                                                                     # 2: mostly wall, one mean for the part
+            keys, self.ecls = np.unique(np.stack([self.ebody, lvl, ebin, fk], 1), axis=0, return_inverse=True)
+            if len(keys) <= 255 or (lv == 1 and step > 2): break                    # too many classes for the core: coarser steps, infill first
+            if all_steps: all_steps = False
+            elif step < 2: step = step ** 1.6
+            else: lvl = np.rint(lvl / lv * (lv // 2)).astype(int); lv //= 2
+        ek_ = self.ebody * 4096 + fk; at, inv = np.unique(ek_, return_inverse=True); inv = inv.ravel(); mean = np.bincount(inv, ef) / np.bincount(inv); soft_of = dict(zip(at.tolist(), mean.tolist()))
         if len(keys) > 255: raise ValueError(f"{len(keys)} material classes; the solver takes 255")
         self.ecls = self.ecls.ravel(); self.classes = []
-        for part, l, k in keys:
-            q = self.parts[part]; ang = None if k < 0 else k * math.pi / BINS; w = l / lv; sc = w + (1 - w) * q["pr"]["infill_E"]
+        for part, l, k, s in keys:
+            q = self.parts[part]; ang = None if k < 0 else k * math.pi / BINS; w = l / lv; sc = w + (1 - w) * soft_of[int(part) * 4096 + int(s)]
             self.classes.append(dict(part=int(part), shell=bool(w >= check_at), wall=w, angle=ang, scale=sc, R=frame(q["b"], ang or 0.0), D=sc * D_matrix(q["mat"], q["b"], ang)))
         self.Dc = np.stack([c["D"] for c in self.classes]); self.Kc = np.stack([Ke(D, h) for D in self.Dc]); self._K = None
         self.scale = np.array([c["scale"] for c in self.classes])[self.ecls]; self.aligned = ebin >= 0
@@ -368,7 +382,7 @@ class Model:
     def dof_mass(self, added=()):
         """Lumped mass per dof in tonnes (the unit that goes with N and mm): each cell's plastic shared between its eight
         nodes, plus `added`, (kg, node mask) pairs, each shared between its nodes."""
-        q = self.parts; cm = np.array([p["mat"]["rho"] or math.nan for p in q])[self.ebody] * self.h ** 3 * np.where(self.shell[self.eijk], 1.0, np.array([p["pr"]["infill"] for p in q])[self.ebody])
+        q = self.parts; cm = np.array([p["mat"]["rho"] or math.nan for p in q])[self.ebody] * self.h ** 3 * self.fill[self.eijk]
         m = np.bincount(self.en.ravel(), np.repeat(cm * self.mass / sum(self.part_mass) / 8, 8), self.nn) * 1e-6
         for kg, mask in added: m[mask] += kg * 1e-3 / mask.sum()
         return np.repeat(m, 3)

@@ -70,13 +70,17 @@ def gcode(mesh, b, pr, rho=1.24, family="PLA", cache=None, extra=None, exe=None,
         for q, _ in mods: q.apply_translation(t)
     cfg = prusa_flags(pr, rho, extra or {}, log) if prusa else bambu_settings(pr, rho, family, size, extra or {})
     if orca: cfg["machine"]["layer_change_gcode"] = "G92 E0"                  # Orca refuses relative extrusion without a reset at each layer
+    from . import modifiers as MOD
+    zones = [(q, MOD.bambu_settings(s, cfg["process"])) for q, s in mods]
+    for i, ((_, s), (_, z)) in enumerate(zip(mods, zones)):
+        if "sparse_infill_pattern" in z and "pattern" not in s: log(f"modifier {i + 1}: {z['sparse_infill_pattern']} infill, because {cfg['process']['sparse_infill_pattern']} is laid out for the whole part and can't keep a zone's own density")
+        if z.get("sparse_infill_pattern") in MOD.SHARED: log(f"  WARNING: modifier {i + 1} asks for {z['sparse_infill_pattern']}, which is laid out from the average density of every zone that uses it, so the zone won't keep its own")
     key = hashlib.sha1(np.ascontiguousarray(m.vertices, "<f8").tobytes() + np.ascontiguousarray(m.faces, "<i8").tobytes() + json.dumps([cfg, os.path.basename(exe)], sort_keys=True).encode()
-                      + b"".join(np.ascontiguousarray(q.vertices, "<f8").tobytes() + json.dumps(s, sort_keys=True).encode() for q, s in mods)).hexdigest()[:16]
+                      + b"".join(np.ascontiguousarray(q.vertices, "<f8").tobytes() + json.dumps(s, sort_keys=True).encode() for q, s in zones)).hexdigest()[:16]
     d = os.path.abspath(os.path.join(cache or cache_dir(), key)); out = os.path.join(d, "plate_1.gcode")
     if os.path.exists(out): log(f"G-code from cache ({d})"); return out
     log(f"slicing with {os.path.basename(exe)}"); os.makedirs(d, exist_ok=True); stl = os.path.join(d, "part.stl"); m.export(stl)
     if mods:
-        from . import modifiers as MOD
         stl = os.path.join(d, "part.3mf"); MOD.write_3mf(stl, m, mods, cfg)                        # the part and its modifier volumes, as a Bambu project
     if prusa: cmd = [exe, "--export-gcode", "--output", out] + cfg + [stl]
     else:

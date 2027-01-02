@@ -27,6 +27,8 @@
   failed cell.
 - `sag_mm` is the mean absolute displacement of loaded nodes along the resultant load direction
   at `applied_load_N`. Compare at the same working load.
+- `local_infill` (sliced runs only): the lowest, mean and highest density of the sparse infill round any cell that is mostly infill
+  (1 is solid), per part in an assembly. `print.infill` is the average outside any solid or modifier zone.
 - `modifiers`: each modifier's name, the parts it covers, its print settings, how many cells it covers, and whether
   it was `applied` by the slicer or on the estimate.
 - `scaling_warning` flags contact pairs with an initial gap. Solve at each load of interest.

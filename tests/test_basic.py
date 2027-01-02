@@ -994,7 +994,7 @@ def test_a_modifier_reaches_the_slicer():
     """Sliced, the modifier goes to the slicer as a modifier volume: the G-code has more plastic round the hole."""
     from layerwise import slicer, gcode as G, modifiers as MOD
     import trimesh
-    if not slicer.find() or "prusa" in os.path.basename(slicer.find()).lower(): pytest.skip("needs Bambu Studio or Orca")
+    if not slicer.find() or "prusa" in os.path.basename(slicer.find()).lower(): pytest.skip("needs Bambu Studio, Orca or Snapmaker Orca")
     c, here = _screw_plate(True); m = trimesh.load(os.path.join(here, "plate.stl")); q = c["modifiers"][0]
     pr = dict(walls=3, line=0.45, top=4, bottom=4, layer=0.2, infill=0.15); ring = []
     for mods in ([], [(MOD.mesh(q, m.bounds), q["print"])]):
@@ -1002,6 +1002,62 @@ def test_a_modifier_reaches_the_slicer():
         xy = lo[:2] + (np.indices(n[:2]).reshape(2, -1).T + 0.5) * 0.5; r = np.linalg.norm(xy - xy.mean(0), axis=1).reshape(n[:2])   # the plate is square, so its middle is the hole
         ring.append(float((g["wall"] + g["skin"])[(r > 2.6) & (r < 6.4)].sum()))
     assert ring[1] > 1.5 * ring[0]
+
+def test_infill_is_read_cell_by_cell():
+    """Issues 136 and 138: each cell takes the density round it, a zone keeps its own up to its edge, a solid zone the slicer calls sparse
+    infill is found, and a strand crossing that fills one cell is not."""
+    from layerwise import gcode as G
+    part = np.ones((60, 24, 24), bool); own = np.zeros(part.shape); own[:, ::5] = 0.75; own[::10, ::5] = 1.3; w = np.zeros(part.shape); zones = np.zeros(part.shape, int)
+    f, solid = G.local_fill(w, own, part, 1.0); even = own.mean()
+    assert not solid.any() and abs(f[10:-10, 8:-8] - even).max() < 0.2 * even and f.mean() == pytest.approx(even, rel=0.1)
+    zones[:20] = 1; own[:20] = 0.4; f, solid = G.local_fill(w, own, part, 1.0, zones)
+    assert np.allclose(f[:20], 0.4) and not solid.any(); rest = f[20:]
+    own[:20] = 0.97; f, solid = G.local_fill(w, own, part, 1.0, zones); assert solid[:20].all() and not solid[20:].any() and (f[:20] == 1).all() and np.allclose(f[20:], rest)   # nothing leaks across
+    own[:] = 0.02; own[:, :, 20:] = 0.2; f, _ = G.local_fill(w, own, part, 1.0); assert f[30, 12, 23] > 1.5 * f[30, 12, 2]      # denser towards the skin, as adaptive cubic is
+    w[:] = 0.5; own[:] = 0.05; assert np.allclose(G.local_fill(w, own, part, 1.0)[0], 0.1)                                 # over the room the walls leave
+
+def test_local_infill_has_stiffness_steps_of_its_own():
+    """Issue 136: the same density everywhere gives the answer one figure gives, sparse infill is not checked as if it were wall, infill filled
+    solid is, and a part with every density and bead direction still fits the core's class limit."""
+    s = np.ones((5, 7, 40), bool); w = np.zeros(s.shape); w[0] = w[-1] = 0.6
+    def tip(pr, **kw):
+        M = fea.Model(s, (0, 0, 0), 1.0, 2, pr=pr, sym_y=False, log=lambda *a: None, dense=w, **kw); z = M.X[:, 2]
+        base = np.nonzero(z < 1e-9)[0]; top = np.nonzero(z > z.max() - 1e-9)[0]; F = np.zeros(3 * M.nn); F[3 * top] = 1.0 / len(top)
+        return M, M.solve(np.concatenate([3 * base + d for d in range(3)]), F)[3 * top].mean()
+    pr = lambda f: dict(fea.PRINT, infill=f, infill_E=float(fea.infill_stiffness(f)))
+    for f in (0.1, 0.15, 0.3):
+        M, u = tip(pr(f), fill=np.full(s.shape, f)); assert u == pytest.approx(tip(pr(f))[1], rel=1e-6)
+        assert not M.isshell[M.eijk[0] == 2].any() and M.part_mass == pytest.approx(tip(pr(f))[0].part_mass)      # walls weigh as solid whatever the infill round them
+    fill = np.full(s.shape, 0.15); fill[:, :, :12] = 0.4; M, zoned = tip(pr(0.15), fill=fill); near = (M.eijk[0] == 2) & (M.eijk[2] < 12); far = (M.eijk[0] == 2) & (M.eijk[2] >= 12)
+    assert np.allclose(M.scale[near], fea.infill_stiffness(0.4)) and np.allclose(M.scale[far], fea.infill_stiffness(0.15)) and zoned < tip(pr(0.15))[1]
+    fill[:, :, :12] = 1.0; M, _ = tip(pr(0.15), fill=fill); assert (M.scale[near] == 1).all() and M.isshell[near].all() and not M.isshell[far].any()
+    rng = np.random.default_rng(1); w = rng.uniform(0, 1, s.shape); M, _ = tip(pr(0.15), fill=rng.uniform(0.02, 1, s.shape), bead=rng.integers(0, 9, s.shape))
+    assert len(M.classes) <= 255
+
+def test_a_zone_gets_a_pattern_that_keeps_its_density():
+    """Issue 137: adaptive cubic is laid out for the whole part, so a zone of another density gets cubic, or zig-zag when it is solid."""
+    from layerwise import modifiers as MOD
+    got = lambda over, pat="adaptivecubic": MOD.bambu_settings(over, dict(sparse_infill_pattern=pat, sparse_infill_density="15%")).get("sparse_infill_pattern")
+    assert got(dict(infill=0.4)) == "cubic" and got(dict(infill=1.0)) == "zig-zag" and got(dict(infill=1.0), "lightning") == "zig-zag"
+    assert got(dict(infill=0.4), "gyroid") is None and got(dict(walls=5)) is None and got(dict(infill=0.15)) is None      # nothing to put right
+    assert got(dict(infill=0.4, pattern="gyroid")) == "gyroid" and got(dict(pattern="honeycomb"), "cubic") == "honeycomb"  # what the case asks for wins
+
+@pytest.mark.slicer
+@pytest.mark.parametrize("pattern", ["cubic", "adaptivecubic"])
+def test_zones_come_through_a_real_slice_with_their_own_infill(tmp_path, pattern):
+    """Issues 136, 137 and 138 end to end: a 40% and a solid zone in a 15% bar each have their own infill in the G-code and in the model."""
+    from layerwise import case as C, slicer
+    import trimesh
+    if not slicer.find() or "prusa" in os.path.basename(slicer.find()).lower(): pytest.skip("needs Bambu Studio, Orca or Snapmaker Orca")
+    m = trimesh.creation.box([120, 30, 24]); m.apply_translation([60, 15, 12]); m.export(tmp_path / "bar.stl"); seen = {}; init = fea.Model.__init__
+    zone = lambda a, b, f: dict(box=dict(min=[a, -1, -1], max=[b, 31, 25]), print=dict(infill=f))
+    c = dict(mesh="bar.stl", material="PETG", build_axis="z", h=1.5, slice=dict(sparse_infill_pattern=pattern), print=dict(walls=2, top=3, bottom=3, infill=0.15), modifiers=[zone(-1, 36, 1.0), zone(36, 72, 0.4)],
+             supports=[dict(name="root", type="fixed", where=dict(plane=dict(axis="x", at="min")))], loads=[dict(where=dict(plane=dict(axis="x", at="max")), force=[0, 0, -100])])
+    def spy(self, *a, **k): init(self, *a, **k); seen["M"] = self
+    with pytest.MonkeyPatch.context() as mp: mp.setattr(fea.Model, "__init__", spy); r = C.run(c, str(tmp_path), log=lambda *a: None)[0]
+    M = seen["M"]; mid = (abs(M.ec[:, 1] - 15) < 8) & (abs(M.ec[:, 2] - 12) < 5); at = lambda a, b: float(np.median(M.fill[M.eijk][mid & (M.ec[:, 0] > a) & (M.ec[:, 0] < b)]))
+    assert at(8, 30) == 1 and at(42, 66) == pytest.approx(0.4, abs=0.05) and at(80, 110) < 0.2
+    assert r["local_infill"]["highest"] == 1 and r["print"]["infill"] < 0.2
 
 def _resting(tmp_path, E, hold, force):
     """A PETG block resting on a stiff block, the pair stuck together, pressed down and pushed sideways."""

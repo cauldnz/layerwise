@@ -25,7 +25,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
 - `build_axis`: the mesh axis that points up off the print bed: `"x"`, `"y"`, `"z"`, or `"all"` to compare the three.
   For a 3MF, `"z"` is how the designer sliced it.
 - `print`: the slicer settings, or `"from_3mf"` to read them from the file (it logs what it read; profiles on a
-  listing can differ, so check). Infill is modelled by density only, not pattern.
+  listing can differ, so check). Infill is modelled by density only, not pattern; a sliced run reads the density from place to place.
 - `h`: grid size in mm. Use at least 6 cells across the thinnest loaded member. The numbers move a few percent either way
   with grid size, and not always downwards as the grid gets finer, so compare designs at the same `h`.
   The model uses linear Hex8 elements, which are too stiff in bending when few of them span the member: a plain
@@ -121,7 +121,7 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
 - **Slicing (the default when all prerequisites are present)**: with the Rust core and a slicer, a normal run slices the part for each build axis with the `print`
   settings and uses its G-code in place of the wall and infill estimate, to estimate the shell distribution and infill density.
   `"slice": false` in the case, or `layerwise run --no-slice`, uses the estimate instead: quicker, and the same on any
-  machine. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill, so walls thinner than a
+  machine. Each cell is as stiff as the share of it that is wall or skin plastic, the rest infill at the density the G-code has round it, so walls thinner than a
   cell still count; at the same `h` a sliced run still moves more with the grid than an unsliced one on some parts
   (8 cases at their own grids: first failure spread 6 to 16% across four grid shifts, against 3 to 13% unsliced), so measure it with `--grid-shift` before trusting a small gain.
   It turns the part so `build_axis` is up (its low end on the bed); selectors and results stay in mesh
@@ -148,14 +148,16 @@ Everything a case file can say, and what each key does. [SKILL.md](../SKILL.md) 
   ```
 
   `cylinder` takes axis, center, radius, and optionally from and to along the axis (default: the part's own
-  extent). `box` takes min and max. `print` takes walls, infill, top and bottom; anything left out is the part's own
-  setting. `part` names one part of an assembly; without it the modifier covers every printed part it overlaps. On a
+  extent). `box` takes min and max. `print` takes walls, infill, top, bottom and pattern; anything left out is the part's own
+  setting. `pattern` is the slicer's own name for the infill pattern, such as `"cubic"`, `"gyroid"` or `"zig-zag"`, and applies to
+  sliced runs. Adaptive cubic, support cubic and lightning are laid out for the whole part at once, so when the part uses one
+  of them, a zone with its own density is sliced in cubic, or in zig-zag when it is solid, and the log says so. `part` names one part of an assembly; without it the modifier covers every printed part it overlaps. On a
   sliced run the modifier goes to the slicer as a real modifier volume, and the G-code shows what it made. That needs
   Bambu Studio or Orca: PrusaSlicer's command line has no way in for one, so the run stops and says so. Without a
   slicer, the estimate gives the cells inside the modifier its walls and infill. The setup picture outlines each
-  modifier, and `results.json` lists them under `modifiers`. On a sliced run the part's sparse infill is still read as
-  one figure, so a modifier asking for denser but not solid infill counts for less than it should; solid infill and
-  extra walls come through in full. [examples/screw_plate](../examples/screw_plate/) is the worked example.
+  modifier, and `results.json` lists them under `modifiers`. On a sliced run each
+  zone has the infill density the G-code gives it, right up to its edge, and a zone filled solid is as stiff as solid
+  plastic and checked for failure. [examples/screw_plate](../examples/screw_plate/) is the worked example.
 - **G-code already sliced**: `"gcode": "plate_1.gcode"` (Bambu Studio, Orca or PrusaSlicer; the mesh as it sat on the
   plate, z up) replaces the wall and infill estimate with what the slicer made, and takes the mass from it. This fixes the orientation to z up. Needs the Rust core.
 - **Bead direction** (with `slice` or `gcode` only): `"bead": true` makes each shell cell whose plastic runs one way

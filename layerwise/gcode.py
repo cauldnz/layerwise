@@ -1,7 +1,7 @@
 """The print as the slicer made it: G-code laid onto the voxel grid by the Rust core (core/src/gcode.rs).
 
 read() gives, per cell, the volume of wall, skin and sparse infill plastic. as_sliced() turns that into what the solver
-needs: which cells are shell, and how full the rest are. Needs the core: cd core && cargo build --release."""
+needs: which cells are shell, and how full the rest are. local_fill() gives each cell its own infill density. Needs the core: cd core && cargo build --release."""
 import json, os, re, subprocess, tempfile, numpy as np
 from . import fea
 
@@ -51,6 +51,27 @@ def infill_fill(g, core):
     cell = g["h"] ** 3; pure = core & ((g["wall"] + g["skin"]) / cell < 0.02)
     if pure.sum() >= 20: return float((g["infill"][pure] / cell).mean())
     return float(np.clip((g["wall"] + g["skin"] + g["infill"])[core] / cell, 0, 1).mean()) if core.any() else 1.0   # too thin to have such cells: every core cell, as before
+
+def local_fill(w, own, part, h, zones=None, line=0.45):
+    """(f, solid): each cell's own infill density, as sparse plastic over the room its walls and skins leave, and which cells are
+    filled solid. w and own are the wall-and-skin and the sparse infill plastic as shares of a cell. A cell is smaller than the pattern, so
+    both are summed over a box round it: 10 mm, or one pitch of a cubic pattern (3 x line / density) if that is more. zones numbers the
+    cells of modifiers with infill of their own, and no box reaches across a zone's edge. Bambu Studio calls the plastic of a 100% zone
+    sparse infill too, so solid goes by how full a cell and its neighbours are (issues 136 and 138)."""
+    from scipy.ndimage import uniform_filter
+    odd = lambda mm: max(3, int(round(mm / h)) | 1); room = np.where(part, 1.0 - np.clip(w, 0, 1), 0.0); own = np.where(part, own, 0.0)
+    zones = np.zeros(part.shape, int) if zones is None else zones; f = np.zeros(part.shape); solid = np.zeros(part.shape, bool)
+    for z in np.unique(zones[part]):
+        m = part & (zones == z); R = room * m; O = own * m; k = odd(2.5); room_near = uniform_filter(R, k); near = uniform_filter(O, k) / np.maximum(room_near, 1e-9)
+        s = m & (R > 0.02) & (room_near > 0.25) & (near > 0.85) & (O > 0.6 * R); loose = m & ~s; mean = float(O[loose].sum() / max(R[loose].sum(), 1e-9))
+        k = odd(np.clip(3 * line / max(mean, 1e-3), 10, 30) / 2 ** 0.5)           # two passes: one box wobbles as strands enter and leave it
+        a, b = (uniform_filter(uniform_filter(x * loose, k), k) for x in (O, R))
+        f[loose] = np.where(b > 1e-3, a / np.maximum(b, 1e-3), mean)[loose].clip(0, 1); f[s] = 1.0; solid |= s
+    return f, solid
+
+def fill_range(f, w, part):
+    """Lowest, mean and highest local infill density over the cells that are mostly infill, or None if there are none."""
+    v = f[part & (w < 0.5)]; return dict(lowest=round(float(v.min()), 3), mean=round(float(v.mean()), 3), highest=round(float(v.max()), 3)) if len(v) else None
 
 def bead_bins(g, shell, aligned_at=0.8):
     """Per cell: the bead direction bin (fea.BINS over 180 degrees, as the slicer sees it), or -1 where the cell is not

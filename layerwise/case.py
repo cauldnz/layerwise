@@ -84,10 +84,11 @@ def tidy(case, base="."):
             c = q["cylinder"]; c["axis"] = W(c.get("axis", "z"), "axis", f"{w}, cylinder, axis"); three(c.get("center"), f"{w}, cylinder, center", "three numbers in mm")
             if not (isinstance(c.get("radius"), (int, float)) and c["radius"] > 0): raise ValueError(f"{w}, cylinder, radius: got {json.dumps(c.get('radius'))}, takes a radius in mm above zero")
         p = q.get("print") or {}
-        if not p: raise ValueError(f'{w}: needs a "print" with the settings it changes: walls, infill, top or bottom')
+        if not p: raise ValueError(f'{w}: needs a "print" with the settings it changes: walls, infill, top, bottom or pattern')
         for k in ("walls", "top", "bottom"):
             if k in p and not (isinstance(p[k], int) and not isinstance(p[k], bool) and p[k] >= 0): raise ValueError(f"{w}, print, {k}: got {json.dumps(p[k])}, takes a whole number")
         if "infill" in p and not (isinstance(p["infill"], (int, float)) and 0 <= p["infill"] <= 1): raise ValueError(f"{w}, print, infill: got {json.dumps(p['infill'])}, takes a fraction from 0 to 1 (0.15 is 15%)")
+        if "pattern" in p and not (isinstance(p["pattern"], str) and p["pattern"]): raise ValueError(f'{w}, print, pattern: got {json.dumps(p["pattern"])}, takes the slicer\'s own name for one, such as "cubic", "gyroid" or "zig-zag"')
     return case
 
 def restrained(M, fixed, spring, contact, F, names):
@@ -197,14 +198,24 @@ def print_settings(cp, base=None):
     if "infill_E" not in cp: pr["infill_E"] = round(min(1.0, 0.5 * pr["infill"] + 1.6 * pr["infill"] ** 2), 3) if pr["infill"] < 0.99 else 1.0
     return pr
 
-def as_sliced(mesh, path, h, b="z", on_bed=True, shift=0.0):
+def zone_labels(labels, cells):
+    """The grid's cells numbered by the modifier that gives them infill of their own, 0 where none does. cells: mod_cells()."""
+    z = np.zeros(labels.shape, int)
+    for j, (m, over, labs) in enumerate(cells):
+        if "infill" in over or "pattern" in over: z[m & np.isin(labels, labs)] = j + 1
+    return z
+
+def as_sliced(mesh, path, h, b="z", on_bed=True, shift=0.0, cells=None):
     """The grid, shell and plastic volume from G-code of the mesh printed with mesh axis b up, turned back to mesh axes so
-    selectors and results stay in mesh coordinates. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
+    selectors and results stay in mesh coordinates. cells(shape, lo): the modifiers as grid cells. on_bed: the slicer dropped the part onto the bed (our own slicing)."""
     g = G.read(path, h, shift); _, shell, fill = G.as_sliced(g); bead, share = G.bead_bins(g, shell); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); lo = m.bounds[0]
     lo = np.array([lo[0] - 0.04 - shift * h, lo[1] - 0.04 - shift * h, g["lo"][2] + (lo[2] if on_bed else 0.0)])                # path centres sit half a line inside the outline
-    solid, ws = wall_share(g, m, lo, h); f = G.infill_fill(g, solid & ~shell)
-    return dict(solid=slicer.from_bed(solid, b), shell=slicer.from_bed(shell, b), bead=slicer.from_bed(bead, b), lo=slicer.from_bed(lo, b), infill=round(f, 3), aligned_share_of_shell=share,
-                dense=slicer.from_bed(np.clip(ws, 0, G.MAX_SHARE), b), plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
+    solid, ws = wall_share(g, m, lo, h); back = lambda a: slicer.from_bed(a, b); solid, shell, ws, lo = back(solid), back(shell), back(ws), back(lo)
+    zones = zone_labels(solid.astype(int), cells(solid.shape, lo)) if cells else np.zeros(solid.shape, int); own = back(g["infill"]) / h ** 3
+    fill, full = G.local_fill(ws, own, solid, h, zones); core = solid & ~shell & ~full; core = core & (zones == 0) if (core & (zones == 0)).any() else core
+    f = G.infill_fill(dict(h=h, wall=back(g["wall"]), skin=back(g["skin"]), infill=back(g["infill"])), core if core.any() else solid & ~shell)
+    return dict(solid=solid, shell=shell, bead=back(bead), lo=lo, infill=round(f, 3), aligned_share_of_shell=share, fill=fill, local=G.fill_range(fill, ws, solid),
+                dense=np.clip(ws, 0, G.MAX_SHARE), plastic_mm3=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()), gcode=dict(g["info"], file=path))
 
 def wall_share(g, m, lo, h, q=4):
     """(solid, share): the mesh m (bed axes) voxelised on the G-code grid at lo, and per cell the wall and skin plastic as a
@@ -216,17 +227,18 @@ def wall_share(g, m, lo, h, q=4):
     inside = fine.reshape(n[0], q, n[1], q, n[2], q).mean((1, 3, 5))
     return solid, G.onto(g["wall"] + g["skin"], solid) / (h ** 3 * np.maximum(inside, 0.25))
 
-def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names, mods=None):
+def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names, mods=None, cells=None):
     """An assembly, sliced: each printed part goes through the slicer on its own, lying on its own bed with its own build
     axis and print settings, and what the slicer made is read back onto the assembly's grid at the part's place.
     Parts in `skip` (fixtures, solids that are not printed) are left alone. Returns the shell grid, the wall share grid
-    (1 in skipped parts), per part None or dict(infill, mass_g, gcode), and the seconds the slicer took."""
+    (1 in skipped parts), the infill density grid, per part None or dict(infill, mass_g, gcode), and the seconds the slicer took."""
+    zones = zone_labels(labels, cells or []); fill = np.ones(labels.shape)
     shell = np.zeros(labels.shape, bool); dense = np.zeros(labels.shape); out = [None] * len(meshes); ts = 0.0
     for i, (mesh, q) in enumerate(zip(meshes, parts)):
         idx = np.argwhere(labels == i + 1)
         if i in skip or not len(idx): shell[tuple(idx.T)] = True; dense[tuple(idx.T)] = 1.0; continue
         b = "xyz"[q["build"]]; rho = q["mat"]["rho"] or materials.STAND_IN_RHO; t = time.time(); path = slicer.gcode(mesh, b, q["pr"], 1000 * rho, q["mat"].get("family", "PLA"), cache, extra, log=lambda x: log(f"  {names[i]}: {x}"), modifiers=(mods or [None] * len(meshes))[i]); ts += time.time() - t
-        g = G.read(path, h); _, sh, fill = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
+        g = G.read(path, h); _, sh, _ = G.as_sliced(g); m = mesh.copy(); m.vertices = slicer.to_bed(m.vertices, b); mlo = m.bounds[0]
         glo = np.array([mlo[0] - 0.04, mlo[1] - 0.04, g["lo"][2] + mlo[2]])                            # the G-code grid's corner, in the part's own bed-up coordinates (as for one part)
         k = np.clip(np.floor((slicer.to_bed(lo + (idx + 0.5) * h, b) - glo) / h).astype(int), 0, np.asarray(g["n"]) - 1); k = tuple(k.T)
         # the wall share on the assembly's own grid: the G-code grid is the part's own and need not line up with it, and
@@ -234,14 +246,16 @@ def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names, mo
         # plastic is interpolated to the cell centres, then moved and scaled as wall_share does, on this grid.
         from scipy.ndimage import map_coordinates
         at = (slicer.to_bed(lo + (np.argwhere(np.ones(labels.shape, bool)) + 0.5) * h, b) - glo) / h - 0.5
-        p = map_coordinates((g["wall"] + g["skin"]).astype(float), at.T, order=1, mode="constant", cval=0.0).reshape(labels.shape)
+        here = lambda a: map_coordinates(a.astype(float), at.T, order=1, mode="constant", cval=0.0).reshape(labels.shape); p = here(g["wall"] + g["skin"]); sparse = here(g["infill"])
         own = labels == i + 1; qn = 4; fine = voxelise(mesh, h / qn, lo, np.asarray(labels.shape) * qn)[0]
         inside = fine.reshape(labels.shape[0], qn, labels.shape[1], qn, labels.shape[2], qn).mean((1, 3, 5))
         ws = G.onto(p, own) / (h ** 3 * np.maximum(inside, 0.25)); dense[own] = np.clip(ws[own], 0, G.MAX_SHARE)
-        shell[tuple(idx.T)] = sh[k]; own_core = np.zeros(sh.shape, bool); own_core[k] = ~sh[k]; f = G.infill_fill(g, own_core)
-        out[i] = dict(infill=round(f, 3), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
+        shell[tuple(idx.T)] = sh[k]; fl, full = G.local_fill(ws, sparse / h ** 3, own, h, zones); fill[own] = fl[own]
+        plain = np.zeros(sh.shape, bool); plain[k] = ~sh[k] & ~full[own] & (zones[own] == 0)
+        if not plain.any(): plain[k] = ~sh[k]                                                         # every cell is in a zone: average them all
+        f = G.infill_fill(g, plain); out[i] = dict(infill=round(f, 3), local=G.fill_range(fl, ws, own), mass_g=float(g["wall"].sum() + g["skin"].sum() + g["infill"].sum()) * rho, gcode=dict(g["info"], file=path))
         log(f"  {names[i]}, built along {b}, G-code: {g['info']['layers']} layers, measured infill fill {f:.2f}" + (f", {out[i]['mass_g']:.2f} g" if q["mat"]["rho"] else ""))
-    return shell, dense, out, ts
+    return shell, dense, fill, out, ts
 
 def placement(M, m, extra):
     """Where a support or load landed, in words an agent can check without the picture: how many nodes, their centre and
@@ -297,22 +311,22 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
     for b in builds:
         solid, lo, pr = est; sliced = None; tb = time.time(); ts = 0.0
         if "gcode" in case and not dry_run: sliced = as_sliced(mesh, os.path.join(base, case["gcode"]), h, "z", False, shift)   # the mesh must sit as it was sliced (z up)
-        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or materials.STAND_IN_RHO), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}"), modifiers=[(MOD.mesh(q, mod_bounds(q)), q["print"]) for q in mods]); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True, shift)
+        elif want and not own: path = slicer.gcode(mesh, b, pr, 1000 * (mat["rho"] or materials.STAND_IN_RHO), mat.get("family", "PLA"), cache, want if isinstance(want, dict) else None, log=lambda x: log(f"build {b}: {x}"), modifiers=[(MOD.mesh(q, mod_bounds(q)), q["print"]) for q in mods]); ts = time.time() - tb; sliced = as_sliced(mesh, path, h, b, True, shift, mod_cells)
         if sliced:
             solid, lo, f = sliced["solid"], sliced["lo"], sliced["infill"]; asked = float(pr["infill"]); pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
-            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, infill fill {f:.2f} measured ({asked:.2f} asked), {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
+            log(f"build {b}, G-code: {sliced['gcode']['layers']} layers, infill fill {f:.2f} measured ({asked:.2f} asked)" + (f", {sliced['local']['lowest']:.2f} to {sliced['local']['highest']:.2f} from place to place" if sliced["local"] else "") + f", {sliced['plastic_mm3'] / 1000:.2f} cm3 of plastic")
             if "gcode" not in case and abs(f - asked) > 0.1: log(f"  WARNING: the G-code's infill is {f:.2f} full where the case asked for {asked:.2f}; the model uses the measured figure")
         parts = [dict(build=AX[q.get("build_axis", b)], mat=material(q.get("material", mat)), pr=print_settings(q["print"], pr) if "print" in q else pr) for q in own] or None
         psl = None
         if want and own:                                                     # an assembly: each printed part sliced on its own
             idle = [i for i, q in enumerate(own) if q.get("fixture", bool(parts[i]["mat"].get("isotropic"))) or parts[i]["mat"].get("isotropic")]
             pmods = [[(MOD.mesh(q, mod_bounds(q)), q["print"]) for q in mods if i in mod_parts(q)] for i in range(len(loaded))]
-            pshell, pdense, psl, ts = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names, pmods)
+            pshell, pdense, pfill, psl, ts = slice_parts([m for m, _ in loaded], parts, idle, solid, lo, h, cache, want if isinstance(want, dict) else None, log, names, pmods, mod_cells(solid.shape, lo))
             for q, s in zip(parts, psl):
                 if s: q["pr"] = dict(q["pr"], infill=s["infill"], infill_E=round(min(1.0, 0.5 * s["infill"] + 1.6 * s["infill"] ** 2), 3))
         M = fea.Model(solid, lo, h, AX[b], mat=mat, pr=pr, sym_y=False, log=log, shell=pshell if psl else sliced["shell"] if sliced else None, mass=sliced["plastic_mm3"] * (mat["rho"] or materials.STAND_IN_RHO) if sliced else None,
                       parts=parts, bead=sliced["bead"] if sliced and case.get("bead") else None,
-                      dense=pdense if psl else sliced["dense"] if sliced else None, modifiers=mod_cells(solid.shape, lo) if mods and not (sliced or psl) else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {})
+                      dense=pdense if psl else sliced["dense"] if sliced else None, modifiers=mod_cells(solid.shape, lo) if mods and not (sliced or psl) else None, fill=pfill if psl else sliced["fill"] if sliced else None); nd = 3 * M.nn; M.part_names = names; ct = case.get("contact", {})
         if psl: M.part_mass = [s["mass_g"] if s else g for s, g in zip(psl, M.part_mass)]; M.mass = sum(M.part_mass)   # the sliced parts weigh what the slicer laid down
         M.tangent = 1.0 if ct.get("friction") == "stick" else 1e-3
         if M.nbody > 1 or ct.get("reach", 0) > 0: log(f"  {len(M.find_pairs(float(ct.get('clearance', 0.0)), float(ct.get('reach', 0.0))))} contact pairs")
@@ -400,7 +414,7 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
         if psl:                                                              # an assembly: the printed parts' supports and print times added up
             got = [(s["gcode"], q["mat"]["rho"] or materials.STAND_IN_RHO) for s, q in zip(psl, M.parts) if s]; times = [g.get("print_time_min") for g, _ in got]
             res["support_mass_g"] = round(sum(g.get("support_mm3", 0.0) * r for g, r in got), 2); res["print_time_min"] = round(sum(times), 1) if got and all(times) else None
-            res["needs_supports"] = bool(res["support_mass_g"] >= max(0.02, 0.05 * res["mass_g"])); res["needs_supports_from"] = "slicer"; res["gcode"] = {"parts": {names[i]: s["gcode"] for i, s in enumerate(psl) if s}}
+            res["needs_supports"] = bool(res["support_mass_g"] >= max(0.02, 0.05 * res["mass_g"])); res["needs_supports_from"] = "slicer"; res["gcode"] = {"parts": {names[i]: s["gcode"] for i, s in enumerate(psl) if s}}; res["local_infill"] = {"parts": {names[i]: s["local"] for i, s in enumerate(psl) if s}}
         if sliced:                                                           # the slicer's own word on it: what it laid down as support, and how long the print takes
             gi = sliced["gcode"]; res["support_mass_g"] = round(gi.get("support_mm3", 0.0) * (mat["rho"] or materials.STAND_IN_RHO), 2); res["print_time_min"] = gi.get("print_time_min")
             if want: res["needs_supports"] = bool(res["support_mass_g"] >= max(0.02, 0.05 * res["mass_g"])); res["needs_supports_from"] = "slicer"   # our own slice asks for supports wherever the slicer wants them; someone else's G-code may have had them off
@@ -469,6 +483,6 @@ def run(case, base=".", log=print, cache=None, dry_run=False, on_setup=None, shi
             except MemoryError: res["buckling_N"] = "not run: out of memory, use a coarser h"
         res["slice_s"] = round(ts, 1); res["solve_s"] = round(tsolve, 1); res["total_s"] = round(time.time() - tb, 1); log(f"  build {b} took {res['total_s']:.0f} s" + (f" ({ts:.0f} s of it slicing)" if ts >= 1 else ""))
         res["mesh"] = {k: v for k, v in info.items() if k != "print"}; res["print"] = {k: v for k, v in pr.items()}
-        if sliced: res["gcode"] = sliced["gcode"]
+        if sliced: res["gcode"] = sliced["gcode"]; res["local_infill"] = sliced["local"]
         res["_fields"] = dict(ec=M.ec, fi_in=r["fi_in"], fi_il=r["fi_il"], ok=ok, marks=M.X[marks], loads=M.X[lm], blocks=blocks, setup=setup); out.append(res)
     return out

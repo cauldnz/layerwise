@@ -35,7 +35,12 @@ first version of a design with `--grid-shift` to see by how much.
 
 Sparse infill contributes stiffness without modelling each strand. For infill fraction `f`, the
 default stiffness relative to solid material is `min(1, 0.5*f + 1.6*f*f)`, about 11% at 15% infill.
-That's an assumption, and it can't tell two patterns of the same density apart. In sliced cells the solver blends shell and infill stiffness by wall and skin
+That's an assumption, and it can't tell two patterns of the same density apart.
+
+On a sliced run `f` is read from the G-code round each cell, averaged over about 10 mm or one pitch of the pattern if that
+is wider. So adaptive cubic is softer in the middle of a part than near its skin, and a modifier zone with denser infill
+stiffens only its own cells. Infill the slicer fills solid counts as solid plastic, for stiffness and for strength. Without
+a slicer, `f` is the figure in the case. In sliced cells the solver blends shell and infill stiffness by wall and skin
 fraction, rounded to discrete steps. The strength check includes cells with at least 25% shell
 after rounding and cells at full stiffness. It doesn't check individual sparse infill strands.
 

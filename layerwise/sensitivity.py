@@ -50,7 +50,7 @@ def regions(M, u, work, near, busy, names, util_scale, block=None, top=3, skip=(
     h = M.h; b = float(block or max((np.asarray(M.n) * h).max() / 6, 3 * h))
     ue = u[M.dofs]; printed = ~np.isin(M.ebody, list(skip)); live = ~near & printed; en = np.zeros(len(ue))
     for c, K in enumerate(M.Kc): w = M.ecls == c; en[w] = 0.5 * ((ue[w] @ K) * ue[w]).sum(1)                 # strain energy, each element with its own class's stiffness
-    en *= live; em = np.where(M.shell[M.eijk], 1.0, np.array([q["pr"]["infill"] for q in M.parts])[M.ebody])   # grams: each part's own density and infill
+    en *= live; em = M.fill[M.eijk].copy()   # grams: each cell's own fill, each part's own density
     em *= (np.array(M.part_mass) / np.bincount(M.ebody, em, len(M.parts)))[M.ebody]; em *= M.mass / em.sum(); em *= printed; total = float(em.sum())
     kept_e = keep[M.en].any(1) if keep is not None else np.zeros(len(ue), bool)
     def cut(half):
