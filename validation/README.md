@@ -503,3 +503,40 @@ line against the linear answer, for a straight arm and for a bracket with a leg 
 CalculiX. The straight arm agrees with the elliptic integrals to five decimals. At 20 degrees of rotation the true sag is
 0.95 to 1.11 of the linear one and the true failure load 0.87 to 1.03 of it, which is where `large_deflection` is set. The
 table is in [how it works](../docs/how-it-works.md#when-a-result-can-be-scaled).
+
+## Sparse infill read cell by cell (2 January 2027, version 0.2.0)
+
+Issues 136, 137 and 138. A sliced part's sparse infill used to be one average for the whole part. Now each cell takes the density
+the G-code has round it, and a modifier zone keeps its own up to its edge. Sliced figures in the sections above are from
+version 0.1.0. All of these are PETG, Bambu Studio 2.9.2.
+
+**Zones.** A 120 x 30 x 24 mm bar, 2 walls, 15% cubic infill, fixed at one end and loaded across the other, 1.5 mm grid. The
+zone is the 35 mm next to the fixed end. Infill stiffness is a share of solid plastic, at the middle of the bar.
+
+| Zone | Stiffness in the zone, 0.1.0 / 0.2.0 | Outside it, 0.1.0 / 0.2.0 | First failure, N, 0.1.0 / 0.2.0 |
+|---|---|---|---|
+| None | 0.11 / 0.11 | 0.11 / 0.11 | 357 / 362 |
+| 40% infill | 0.19 / 0.47 | 0.19 / 0.11 | 444 / 542 |
+| Solid | 0.45 / 1.00 | 0.45 / 0.11 | 705 / 549 |
+
+The solid zone used to spread its plastic along the whole bar, which hid the place that fails now, just outside the zone.
+
+**Adaptive cubic.** Bambu Studio lays it out from the average density of every zone that uses it. In a 15% slab, a zone set to 100%
+printed 9% full. layerwise now slices such a zone in zig-zag, and it prints 99% full with the rest of the slab at 11%.
+
+**The same infill everywhere** hardly moves: first failure of the bar at 10, 15 and 30% cubic goes from 307, 357 and 555 N to 311, 362 and
+566 N.
+
+**Grid size.** The L-bracket on its side, as in "Slicing in the tool" above. Sag moves 4% across the three grids, where it moved 15% just before
+this change:
+
+| Grid | Mass, sag, first failure |
+|---|---|
+| 1.5 mm | 17.18 g, 8.52 mm, 225 N |
+| 1.0 mm | 17.18 g, 8.62 mm, 212 N |
+| 0.75 mm | 17.18 g, 8.82 mm, 193 N |
+
+**CalculiX.** `bead_check.py` now takes the local infill too: 136 classes (y up) and 152 (z up) on the L-bracket. Deflection agrees to six
+figures (8.76318 and 10.65494 mm in both codes) and every element's stress to 1e-7 of the peak.
+
+**The examples.** Of 40 sliced results, 30 moved by 2% or less. The most was 6%, on the strut bracket without its strut; the L-bracket went up 4 to 5%.

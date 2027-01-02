@@ -13,7 +13,7 @@ b = sys.argv[1] if len(sys.argv) > 1 else "y"; h = float(sys.argv[2]) if len(sys
 mesh, _ = load(os.path.join(here, "l_bracket.stl")); mat = materials.material("PETG"); pr = C.print_settings(cs["print"])
 s = C.as_sliced(mesh, slicer.gcode(mesh, b, pr, 1250, "PETG", os.path.join(here, "results", "cache")), h, b)
 f = s["infill"]; pr = dict(pr, infill=f, infill_E=round(min(1.0, 0.5 * f + 1.6 * f ** 2), 3))
-M = fea.Model(s["solid"], s["lo"], h, C.AX[b], mat=mat, pr=pr, sym_y=False, log=lambda *a: None, shell=s["shell"], bead=s["bead"])
+M = fea.Model(s["solid"], s["lo"], h, C.AX[b], mat=mat, pr=pr, sym_y=False, log=lambda *a: None, shell=s["shell"], bead=s["bead"], dense=s["dense"], fill=s["fill"])
 ms = C.select(M, cs["supports"][0]["where"]); ml = C.select(M, cs["loads"][0]["where"]); tip = 3 * np.nonzero(ml)[0] + 2
 fixed = np.concatenate([3 * np.nonzero(ms)[0] + d for d in range(3)]); F = np.zeros(3 * M.nn); F[tip] = -100.0 / ml.sum()
 t = time.time(); u = M.solve(fixed, F, tol=1e-10); t1 = time.time() - t; r = M.indices(u)

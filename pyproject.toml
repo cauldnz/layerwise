@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "layerwise"
-version = "0.1.0"
+version = "0.2.0"
 description = "Predict the strength of FDM-printed parts as printed: layer direction, walls, infill, buckling."
 readme = "README.md"
 license = {text = "MIT"}

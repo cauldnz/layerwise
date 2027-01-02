@@ -28,12 +28,14 @@ Each figure is the simulated failure load as a multiple of the test load: a 20 k
 | Thicker drop-in | 4.06× | 3.51× | 4.26× |
 | Modified | 3.63× | 3.14× | 3.03× |
 
-| layerwise | Gate pull | Ramp hit | Side knock |
+| layerwise 0.1.0 | Gate pull | Ramp hit | Side knock |
 |---|---|---|---|
 | Original, 45°, 4 walls | 1.85× | 3.02× | 3.74× |
 | Your shape, on its side, 80 % | 3.85× | 5.72× | 5.93× |
 | Thicker drop-in | 6.06× | 7.86× | 14.3× |
 | Modified | 5.97× | 7.18× | 11.9× |
+
+layerwise 0.2.0 puts both fixes within 1 % of these.
 
 | Print cost | Part | Supports | Time | Fits the old holes |
 |---|---|---|---|---|

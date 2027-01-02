@@ -76,7 +76,7 @@ calculation that assumes small movements, so the exact figures deserve little we
 
 `--no-slice` estimates the walls and infill. For a closer look, install Rust, run
 `(cd core && cargo build --release)` in a shell such as Bash, put Bambu Studio, OrcaSlicer, Snapmaker Orca
-or PrusaSlicer on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 108, 202 and 97 N.
+or PrusaSlicer on your PATH and leave off `--no-slice`. With Bambu Studio the estimates above came out at 112, 212 and 101 N.
 The solver reads the toolpaths, including how dense the sparse infill is in each place, and treats that infill as softer plastic.
 
 On Windows, building the core also needs the Visual Studio C++ Build Tools. Check that `py --version` says 3.10 or

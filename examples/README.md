@@ -25,7 +25,7 @@ the hole printing 6 walls and solid infill. PETG, 3 walls, 15 % infill, 0.5 mm g
 
 | | Plain | With the modifier |
 |---|---|---|
-| Sliced (Bambu Studio 2.9.2) | 529.6 N, 5.60 g, sag 0.21 mm, 40 min | 646.0 N, 6.04 g, sag 0.16 mm, 44 min |
+| Sliced (Bambu Studio 2.9.2) | 523.6 N, 5.60 g, sag 0.21 mm, 40 min | 636.5 N, 6.04 g, sag 0.16 mm, 44 min |
 | Estimate (`--no-slice`) | 607.1 N, 6.13 g | 728.1 N, 6.36 g |
 
 So 0.44 g and four minutes buy about 22 % more strength. Both runs warn that the highest stress is in the layer
@@ -60,13 +60,13 @@ has a `LICENCE.txt` saying so, and each STL carries the credit in its header. Ea
 export, reduced to 24,000 triangles (volumes 11.26 and 12.42 cm3, unchanged to 0.001%).
 
 These are layerwise's predictions, not the designers' figures and not load ratings. Every figure is from a sliced run
-(Bambu Studio 2.9.2, with the Rust core and slicer available), with the
+(layerwise 0.2.0 and Bambu Studio 2.9.2, with the Rust core and slicer available), with the
 wall and infill estimate (`--no-slice`) in brackets.
 
 | Case | Setup | Predicted first failure |
 |---|---|---|
-| `shelf_bracket/case.json` | 3 walls, 20 % infill, on its side as sliced, two wall screws, 100 N hung from the outer shelf hole, 1.5 mm grid | 509 N, in-layer, 61.0 g (listing: 65 g) (estimate: 477 N) |
-| `handle/case.json` | 4 walls, 35 % infill, two screws into a door, pulled at mid-grip, 1 mm grid | 1221 N lying on its side (x up), 1007 N as sliced (z up), 714 N on end (y up) (estimate: 1299, 1057, 755 N) |
+| `shelf_bracket/case.json` | 3 walls, 20 % infill, on its side as sliced, two wall screws, 100 N hung from the outer shelf hole, 1.5 mm grid | 513 N, in-layer, 61.0 g (listing: 65 g) (estimate: 477 N) |
+| `handle/case.json` | 4 walls, 35 % infill, two screws into a door, pulled at mid-grip, 1 mm grid | 1227 N lying on its side (x up), 1013 N as sliced (z up), 719 N on end (y up) (estimate: 1299, 1057, 755 N) |
 
 The carabiner body is here for single-part checks only: the tool
 does not model the gate or the pin.
@@ -103,16 +103,16 @@ and infill of their posted profiles. As above: predictions, not load ratings. Sl
 
 | Case | Load case | Predicted first failure |
 |---|---|---|
-| `wall_hook/case.json` | `wall_hook`: back face bonded, 100 N hung 15 mm out, 0.75 mm grid | 340 N on its side (x up), 344 N (y up), 188 N flat on its back (z up) (estimate: 358, 333, 205 N) |
-| `spool_holder/case.json` | `cantilever_arm`: plate bonded, 100 N spread along the top of the arm, 1.5 mm grid | 1442 N (x up), 1286 N (y up), 691 N standing up (z up) (estimate: 1559, 1580, 812 N) |
-| `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 543 N, in-layer (estimate: 527 N) |
-| `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 20.9 N, in-layer (estimate: 21.8 N). The slicer fills the clip with walls: no sparse infill at all |
+| `wall_hook/case.json` | `wall_hook`: back face bonded, 100 N hung 15 mm out, 0.75 mm grid | 344 N on its side (x up), 349 N (y up), 193 N flat on its back (z up) (estimate: 358, 333, 205 N) |
+| `spool_holder/case.json` | `cantilever_arm`: plate bonded, 100 N spread along the top of the arm, 1.5 mm grid | 1442 N (x up), 1300 N (y up), 694 N standing up (z up) (estimate: 1559, 1580, 812 N) |
+| `carabiner/case.json` | `tension_link`: pulled end to end, 0.75 mm grid. The grid fuses the gate shut, so this is a closed ring, not the real carabiner | 547 N, in-layer (estimate: 527 N) |
+| `cable_clip/case.json` | `clip`: middle jaws pushed apart with 5 N, 0.25 mm grid | 20.7 N, in-layer (estimate: 21.8 N). The slicer fills the clip with walls: no sparse infill at all |
 | `tyre_lever/case.json` | `lever`: hook end held over 12 mm, 50 N sideways at the handle end, 0.75 mm grid. It bends about 20 mm at 50 N, more than a linear model is good for, so use it to compare orientations only | 71 N flat as printed (z up), 50 N (x up), 31 N on end (y up) (estimate: 76, 57, 38 N) |
-| `riser/case.json` | `foot`: 1000 N pressed on top, 1.5 mm grid, 15 % infill | 40.6 kN, between layers; buckling 92.1 kN (estimate: 76.9 kN, 98.5 kN). The sliced run's weak spot is low inside the foot, 10 mm up, where the estimate's was at the top: its walls are thinner than one 1.5 mm cell, so the two differ most here |
-| `shelf_bracket/case_library.json` | `shelf_bracket`: same part and settings as `case.json`, load 140 mm out | 518 N, in-layer (hand-written case: 509 N; estimate: 489 N) |
-| `handle/case_library.json` | `pull_handle`: same part and settings as `case.json`, as sliced | 1012 N, between layers (hand-written case: 1007 N; estimate: 1070 N) |
-| `bungee_hook/case.json` | `j_hook`: hung on a 23 mm bar, 150 N on the collar's back face where the knot bears, 6 walls, 50 % infill, 0.75 mm grid. `keep` marks the tongue and the hook's return arm and tip | 463 N flat as printed (z up), in-layer; 366 N (x up) and 293 N (y up), between layers, both needing supports (estimate: 476, 355, 280 N) |
-| `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 231 N tug, 609 N down, in-layer. x up: 151 and 526 N. y up: 138 and 298 N, between layers. x and y need supports (estimate: z 228/640, x 179/561, y 147/317 N) |
+| `riser/case.json` | `foot`: 1000 N pressed on top, 1.5 mm grid, 15 % infill | 42.0 kN, between layers; buckling 96.8 kN (estimate: 76.9 kN, 98.5 kN). The sliced run's weak spot is low inside the foot, 10 mm up, where the estimate's was at the top: its walls are thinner than one 1.5 mm cell, so the two differ most here |
+| `shelf_bracket/case_library.json` | `shelf_bracket`: same part and settings as `case.json`, load 140 mm out | 521 N, in-layer (hand-written case: 513 N; estimate: 489 N) |
+| `handle/case_library.json` | `pull_handle`: same part and settings as `case.json`, as sliced | 1016 N, between layers (hand-written case: 1013 N; estimate: 1070 N) |
+| `bungee_hook/case.json` | `j_hook`: hung on a 23 mm bar, 150 N on the collar's back face where the knot bears, 6 walls, 50 % infill, 0.75 mm grid. `keep` marks the tongue and the hook's return arm and tip | 463 N flat as printed (z up), in-layer; 363 N (x up) and 287 N (y up), between layers, both needing supports (estimate: 476, 355, 280 N) |
+| `shower_hook/case.json` | `over_edge_hook` twice in `load_cases`, 100 N straight down and 100 N tugged 45 degrees outwards, over a 10.6 mm slot, 4 walls, 25 % infill, 0.8 mm grid. `keep` marks the lip and the inner leg | The tug governs every way up. On its side as printed (z up): 235 N tug, 620 N down, in-layer. x up: 155 and 534 N. y up: 138 and 305 N, between layers. x and y need supports (estimate: z 228/640, x 179/561, y 147/317 N) |
 
 Check the shower hook's excluded region before interpreting these figures. With x up and the load straight down, the run warns that the
 hardest-worked plastic is in the zone skipped beside the panel (1.7 times the reported limit). The same hook resting on a glass block
