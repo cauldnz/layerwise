@@ -234,6 +234,25 @@ def test_an_assembly_is_sliced_part_by_part():
 
 SOFT = dict(Ep=120.0, Ez=90.0, nu=0.45, Gz_factor=0.85, Xt=30.0, Zt=18.0, S=14.0, rho=1.2e-3)        # made-up soft material, to tell two parts apart
 
+@pytest.mark.slicer
+@needs_core
+def test_an_assembly_keeps_every_part_of_the_sliced_wall(tmp_path, monkeypatch):
+    """Issue 139: wherever the assembly's grid falls, the wall plastic in the G-code lands on it. A cell centre just past the last G-code
+    cell used to read as empty, and a part lost its whole outer skin."""
+    from layerwise import case as C, gcode as G, slicer
+    import trimesh
+    if slicer.find() is None: pytest.skip("needs a slicer (LAYERWISE_SLICER, or bambu-studio / orca-slicer / prusa-slicer on PATH)")
+    made, kept = [], []; read, onto = G.read, G.onto
+    def spy_read(*a, **k): g = read(*a, **k); made.append(float((g["wall"] + g["skin"]).sum())); return g
+    def spy_onto(v, own): r = onto(v, own); kept.append(float(r[own].sum())); return r
+    monkeypatch.setattr(G, "read", spy_read); monkeypatch.setattr(G, "onto", spy_onto); box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
+    for off in (0.0, 0.02, 0.9):
+        for h in (2.0, 1.786):
+            box([0, 0, 0], [14 * h, 24, 24]).export(tmp_path / "a.stl"); box([-10 - off, 34, 0], [10 - off, 44, 12]).export(tmp_path / "b.stl")
+            C.run(dict(parts=[dict(name="a", mesh="a.stl"), dict(name="b", mesh="b.stl")], material="PETG", build_axis="x", h=h, print=dict(walls=3, top=6, bottom=6, infill=0.15), supports=[dict(name="foot", type="fixed", where=dict(plane=dict(axis="z", at="min")))],
+                       loads=[dict(force=[0, 10, 0], where=dict(all=[dict(part="a"), dict(plane=dict(axis="z", at="max"))]))]), str(tmp_path), log=lambda *a: None)
+    assert len(made) == 12 and all(k > 0.97 * m for m, k in zip(made, kept))
+
 def _pull(M, axis=2, N=100.0):
     x = M.X[:, axis]; lo = np.nonzero(x < 1e-9)[0]; hi = np.nonzero(x > x.max() - 1e-9)[0]; F = np.zeros(3 * M.nn)
     for b in range(M.nbody): e = hi[M.node_body[hi] == b]; F[3 * e + axis] = N / len(e)

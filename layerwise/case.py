@@ -246,7 +246,7 @@ def slice_parts(meshes, parts, skip, labels, lo, h, cache, extra, log, names, mo
         # plastic is interpolated to the cell centres, then moved and scaled as wall_share does, on this grid.
         from scipy.ndimage import map_coordinates
         at = (slicer.to_bed(lo + (np.argwhere(np.ones(labels.shape, bool)) + 0.5) * h, b) - glo) / h - 0.5
-        here = lambda a: map_coordinates(a.astype(float), at.T, order=1, mode="constant", cval=0.0).reshape(labels.shape); p = here(g["wall"] + g["skin"]); sparse = here(g["infill"])
+        here = lambda a: map_coordinates(a.astype(float), at.T, order=1, mode="grid-constant", cval=0.0).reshape(labels.shape); p = here(g["wall"] + g["skin"]); sparse = here(g["infill"])
         own = labels == i + 1; qn = 4; fine = voxelise(mesh, h / qn, lo, np.asarray(labels.shape) * qn)[0]
         inside = fine.reshape(labels.shape[0], qn, labels.shape[1], qn, labels.shape[2], qn).mean((1, 3, 5))
         ws = G.onto(p, own) / (h ** 3 * np.maximum(inside, 0.25)); dense[own] = np.clip(ws[own], 0, G.MAX_SHARE)
